@@ -111,7 +111,7 @@ The deps surface is: NuGet packages (csproj), the .NET SDK (`global.json`), GitH
 
 ### Pin format rules
 
-- **GitHub Action `uses:` lines are SHA-pinned with a trailing version + date comment.** Example: `uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6 2026-01-09`. Tag refs (`@v4`) are not accepted; resolve to a commit SHA before pinning (annotated tags need two `gh api` hops via the `.object` chain).
+- **GitHub Action `uses:` lines are SHA-pinned with a trailing version + date comment.** Example: `uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6 2026-01-09`. Tag refs (`@v4`) are not accepted; resolve to a commit SHA before pinning (annotated tags need two `gh api` hops via the `.object` chain). Pin the commit of a **release tag**, never a branch head: Dependabot compares the comment's version against tags, so `microsoft/security-devops-action`, pinned to its `v1` branch, got no update for two years.
 - **Dependabot updates the SHA but not the pin comment**, so Actions bumps almost always need a hand-edit (it leaves the old version/date, or mangles it — `# v6.0.0 2026-06-26.0.0`). Verify the SHA against the tag, then correct the comment. **Add that as a commit on top of Dependabot's — never force-push a branch rebuilt from `main`.** `dependabot/fetch-metadata` parses the *first* commit; replacing it discards the metadata and the auto-merge workflow can no longer arm (no flag recovers it). When a Dependabot PR falls behind `main`, comment `@dependabot rebase` rather than rebasing it yourself.
 - **NuGet `<PackageReference>` always carries an exact `Version="X.Y.Z"`.** Wildcards or ranges are not used.
 - **`global.json` keeps `rollForward: latestFeature`** so a newer feature-band SDK on the runner image is acceptable, but `major.minor` stays explicit.
@@ -140,6 +140,7 @@ Dependabot titles carry the `fix(deps)` prefix via `commit-message.prefix` in `d
 
 ### Known pitfalls
 
+- **Dependabot doesn't watch `global.json`.** An alert on `Microsoft.NETCore.App.Runtime.linux-x64` or `Microsoft.AspNetCore.App.Runtime.linux-x64` means the SDK floor is behind the latest .NET security release: the floor decides the runtime packs the R2R publish resolves. Raise it to that release's 1xx-band SDK; `docs/contributing.md` §9 "Pinned tools" has the commands.
 - **The `≥3.0.0` Dependabot ignore for `Microsoft.ApplicationInsights.WorkerService` is load-bearing.** See "Things that bite" for the rationale; `docs/contributing.md` §9 has the revisit condition. The matching `GitHubActionsTestLogger` ignore was lifted on 2026-08-14 once `xunit.v3.mtp-v2` shipped — don't reintroduce it.
 - **`actions/checkout` cleans the workspace by default.** If a job downloads a release artifact (or anything else) and *then* runs checkout, the artifact is deleted. Either reorder so checkout runs first, or pass `clean: false`.
 - **`dorny/paths-filter@v4` uses `git diff` on `push` events**, self-deepening from its `initial-fetch-depth: 100` default. The default shallow `actions/checkout` is fine — no need to set `fetch-depth: 2` on the `changes` job.
