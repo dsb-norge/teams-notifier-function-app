@@ -54,7 +54,7 @@ jobs:
 
       - name: Run MSDO (Trivy)
         id: msdo
-        uses: microsoft/security-devops-action@5b26a185ff02cf7c100778adeff0ebbf704ca144 # v1 2024-11-08
+        uses: microsoft/security-devops-action@cf28f87c67770dbaa208cce3665fafc849f77507 # v1.12.1 2026-10-28
         with:
           tools: trivy
 
@@ -84,7 +84,7 @@ jobs:
 
       - name: Run MSDO (BinSkim)
         id: msdo
-        uses: microsoft/security-devops-action@5b26a185ff02cf7c100778adeff0ebbf704ca144 # v1 2024-11-08
+        uses: microsoft/security-devops-action@cf28f87c67770dbaa208cce3665fafc849f77507 # v1.12.1 2026-10-28
         with:
           tools: binskim
         env:
