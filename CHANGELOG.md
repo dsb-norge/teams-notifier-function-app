@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.3.2](https://github.com/dsb-norge/teams-notifier-function-app/compare/teams-notifier-function-app-v2.3.1...teams-notifier-function-app-v2.3.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** bump actions/dependency-review-action to v5.0.1 ([8acecc8](https://github.com/dsb-norge/teams-notifier-function-app/commit/8acecc8eb043bdd4fb3f86bc71b7de5e97b38daf))
+* **deps:** bump actions/setup-dotnet to v6.1.0 ([6b26394](https://github.com/dsb-norge/teams-notifier-function-app/commit/6b26394a1508ff7d885e759622c6ae99cf7ba435))
+* **deps:** bump Azure.Storage.Blobs to 12.30.2 and Azure.Storage.Queues to 12.28.2 ([7665c09](https://github.com/dsb-norge/teams-notifier-function-app/commit/7665c099ace4fd57c13c9a7a15b6d3956d1b0dcf))
+* **deps:** bump Functions.Worker.Extensions.Storage.Queues to 5.5.6 ([1cfbdb1](https://github.com/dsb-norge/teams-notifier-function-app/commit/1cfbdb1e01c712556aaf95b6c873e5f25b504937))
+* **deps:** bump github/codeql-action/upload-sarif to v4.39.5 ([e679d83](https://github.com/dsb-norge/teams-notifier-function-app/commit/e679d83c2c53e414ba95b4511187a81145caf29e))
+* **deps:** bump googleapis/release-please-action to v5.0.1 ([6698eb8](https://github.com/dsb-norge/teams-notifier-function-app/commit/6698eb8d0077cc9cb19c101ab8d7da9730549f21))
+* **deps:** bump ThrottlingTroll to 11.0.0 ([b654e7e](https://github.com/dsb-norge/teams-notifier-function-app/commit/b654e7ee6f9c0d9c235283fb22941ffd48a89b96))
+* **deps:** bump xunit.v3.mtp-v2 to 4.0.4 and GitHubActionsTestLogger to 3.0.6 ([333db62](https://github.com/dsb-norge/teams-notifier-function-app/commit/333db620d84fea199e5f6b6151c7249cbb621c0a))
+* **deps:** pin microsoft/security-devops-action to v1.12.1 ([ec51446](https://github.com/dsb-norge/teams-notifier-function-app/commit/ec5144621da69064066030a650c2732764514fdd))
+* **deps:** raise SDK floor to 10.0.116 for patched runtime pack ([205a634](https://github.com/dsb-norge/teams-notifier-function-app/commit/205a63404f8c758412e24d1c725230b56049c043))
+
 ## [2.3.1](https://github.com/dsb-norge/teams-notifier-function-app/compare/teams-notifier-function-app-v2.3.0...teams-notifier-function-app-v2.3.1) (2026-10-16)
 
 
