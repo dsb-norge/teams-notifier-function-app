@@ -386,6 +386,7 @@ Related packages are grouped so they update together in a single PR:
 | microsoft-agents | `Microsoft.Agents.*` |
 | azure-functions | `Microsoft.Azure.Functions.*`, `Microsoft.Azure.Core.Extensions` |
 | azure-sdk | `Azure.*` |
+| throttlingtroll | `ThrottlingTroll*` (the middleware and the Azure Table counter store share one core package) |
 | testing | `xunit*` (includes `xunit.v3.mtp-v2`), `Microsoft.NET.Test.*`, `coverlet.*`, `Moq`, `GitHubActionsTestLogger` |
 | deploy-tooling-python | every package in `scripts/deploy/requirements.txt` (jsonschema and its dependencies) |
 

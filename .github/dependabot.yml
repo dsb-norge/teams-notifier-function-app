@@ -21,6 +21,12 @@ updates:
       azure-sdk:
         patterns:
           - "Azure.*"
+      # The AzureFunctions middleware and the AzureTable counter store share the
+      # ThrottlingTroll core package; ungrouped, a major arrives as two PRs that
+      # can't be merged one at a time.
+      throttlingtroll:
+        patterns:
+          - "ThrottlingTroll*"
       testing:
         patterns:
           - "xunit*"
