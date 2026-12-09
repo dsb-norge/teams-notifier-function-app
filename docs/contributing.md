@@ -396,12 +396,27 @@ Everything a workflow downloads is pinned to what executes, not just to a name t
 
 | What | Where | Pinned as | Bumped by |
 |------|-------|-----------|-----------|
-| GitHub Actions | `uses:` lines in `.github/workflows/` and `.github/actions/` | commit SHA + `# vX date` comment | Dependabot (fix the comment by hand) |
+| GitHub Actions | `uses:` lines in `.github/workflows/` and `.github/actions/` | commit SHA of a release tag + `# vX date` comment | Dependabot (fix the comment by hand) |
+| .NET SDK | `sdk.version` in `global.json` | the lowest SDK the build accepts (`rollForward: latestFeature`) | hand |
 | Azure Functions Core Tools (deploy) | `FUNC_CLI_VERSION` and `FUNC_CLI_SHA256` in `reusable-deploy.yml` | version + SHA-256 of the linux-x64 ZIP | hand |
 | jsonschema and its dependencies (deploy and CI) | `scripts/deploy/requirements.in` → `requirements.txt` | exact versions + hashes, installed with `--require-hashes --only-binary :all:` | Dependabot (`pip`) |
 | actionlint, zizmor, shfmt (CI) | `env:` of their `ci.yml` jobs | version + SHA-256 | hand |
 | bats-core (CI) | `BATS_CORE_REF` in `ci.yml` | `tag@commit`, verified by git | hand |
 | shellcheck, yq, jq, python3 (CI) | the `ubuntu-latest` image | not pinned | the runner image |
+
+**GitHub Actions.** Pin the commit a release tag points at, never a branch head. Dependabot compares the version in the pin's comment against the action's tags: `microsoft/security-devops-action` was pinned to the head of its `v1` *branch* under a `# v1` comment, the action has no `v1` tag, so Dependabot never proposed an update, and the pin went two years without one, through a security release.
+
+**.NET SDK.** Dependabot doesn't read `global.json`. The floor decides which runtime and Crossgen2 packs the linux-x64 ReadyToRun publish resolves, and those packs are what Dependabot alerts on (`Microsoft.NETCore.App.Runtime.linux-x64`, `Microsoft.AspNetCore.App.Runtime.linux-x64`), so an alert on them is the signal that the floor is behind. After each .NET security release (Patch Tuesday), raise the floor to the release's 1xx-band SDK and check that the publish resolves the new packs:
+
+```bash
+curl -s https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json \
+  | jq -r '.releases[0] | "\(.["release-version"]) \(.["release-date"]) \([.sdks[].version] | join(" "))"'
+dotnet publish src/TeamsNotificationBot -c Release -r linux-x64 -o /tmp/publish
+jq -r '.project.frameworks[].downloadDependencies[] | select(.name | test("linux-x64")) | "\(.name) \(.version)"' \
+  src/TeamsNotificationBot/obj/project.assets.json
+```
+
+The 1xx band keeps the floor low enough for any newer installed SDK to satisfy it. The app is framework-dependent, so in Azure it runs on the platform's runtime; the packs are only what the build compiles against.
 
 **Azure Functions Core Tools.** Each release has `Azure.Functions.Cli.linux-x64.<version>.zip` and a `.sha2` file beside it. Take the checksum from upstream, confirm GitHub's digest agrees, then change both values in one commit:
 
@@ -413,7 +428,7 @@ gh release view "$V" --repo Azure/azure-functions-core-tools \
   --json assets --jq ".assets[] | select(.name == \"Azure.Functions.Cli.linux-x64.$V.zip\") | .digest"
 ```
 
-The cache key carries both values, so the first deploy after a bump downloads the new ZIP. Before the deploy workflow pinned it, the latest release was resolved at run time: a new upstream release went to production unreviewed, and a v5 major is already in preview.
+The cache key carries both values, so the first deploy after a bump downloads the new ZIP. **Last checked (2026-12-09)**: held at 4.15.2. 4.16.0 to 4.17.0 change templates, `func pack`, `func kubernetes deploy` and the Go worker, nothing on the `func azure functionapp publish` path the deploy uses, and a deploy can't be exercised from this repository's CI. Before the deploy workflow pinned it, the latest release was resolved at run time: a new upstream release went to production unreviewed, and a v5 major is already in preview.
 
 **jsonschema.** Edit the pin in `requirements.in` and recompile, or let Dependabot do both. pip-tools is not a dependency of the repository; run it from a throwaway venv, with `click` below 8.2, whose option handling makes pip-compile write a bogus `--no-index` into the file's header, which Dependabot would then pass back to pip-compile:
 
@@ -436,7 +451,7 @@ Version 3.0 removed `ITelemetryInitializer` from the public API, which breaks `M
 
 **To revisit**: the Functions Worker ApplicationInsights package must ship a release that targets the AI 3.x API. The move also touches `Services/DeliveryEvents.cs`, which keeps its events out of sampling through the 2.x `ISupportSampling.SamplingPercentage`; `DeliveryEventsTests` checks that they survive a sampling pipeline.
 
-**Last checked (2026-10-09)**: still blocking. `Microsoft.Azure.Functions.Worker.ApplicationInsights` 2.51.0 is still the latest release, prereleases included, and still depends on `Microsoft.ApplicationInsights.PerfCounterCollector >= 2.23.0`, so the condition is unmet. On 2026-08-14, building against `Microsoft.ApplicationInsights.WorkerService` 3.1.2 (still the latest 3.x) failed with `CS0246: ITelemetryInitializer could not be found` in `Helpers/TokenRedactingTelemetryInitializer.cs`. Keep the ignore.
+**Last checked (2026-12-09)**: still blocking. `Microsoft.Azure.Functions.Worker.ApplicationInsights` 2.51.0 is still the latest release, prereleases included (`Microsoft.ApplicationInsights.WorkerService` itself is at 3.2.0), and still depends on `Microsoft.ApplicationInsights.PerfCounterCollector >= 2.23.0`, so the condition is unmet. On 2026-08-14, building against `Microsoft.ApplicationInsights.WorkerService` 3.1.2 (still the latest 3.x) failed with `CS0246: ITelemetryInitializer could not be found` in `Helpers/TokenRedactingTelemetryInitializer.cs`. Keep the ignore.
 
 ### Deferred migrations
 
@@ -465,11 +480,20 @@ constraints); the second still stands, with its revisit condition:
    issues the same request through the same authenticated `IHttpClient` and deserializes the
    documented wrapper. **Remove it** when bumping `Microsoft.Teams.Api` past 2.0.9 after
    verifying the fix (teams.net main has since corrected the deserialization).
-   **Last checked (2026-10-09)**: 2.0.9 is still the latest `Microsoft.Teams.Api` on NuGet,
-   and 1.8.50 the latest stable MSTeams (1.9.x is beta only). Keep the helper.
+   **Last checked (2026-12-09)**: 2.0.9 is still the latest `Microsoft.Teams.Api` on NuGet, and
+   it has no successor under that name. MSTeams 1.9.205 is stable now, and it moved to the
+   restructured Teams SDK: it depends on `Microsoft.Teams.Apps` 2.1.2 (on `Microsoft.Teams.Core`)
+   instead of `Microsoft.Teams.Api`, so the `Microsoft.Teams.Api` and `Microsoft.Teams.Common`
+   namespaces are gone and the build fails in `TeamsChannelList.cs`, `BotService.cs` and
+   `TeamsBotHandler.cs` (`CS0234`). The bump to 1.9 is a migration of the channel listing (the
+   handler's channel-name fetch, `BotService.GetTeamChannelsProactiveAsync` and this helper) onto
+   `Microsoft.Teams.Apps.Clients.TeamClient`, plus the manual pass on dev; that is the point to
+   check whether the new `GetConversationsAsync` reads the wrapper and the helper can go. Until
+   then the Agents packages stay on 1.8.x. Keep the helper.
 
-Also note: `Microsoft.Agents.Extensions.MSTeams` versions **separately** from the
-`Hosting.AspNetCore`/`Authentication.Msal` pair (its 1.8.50 depends on their 1.8.77). Dependabot's
+Also note: up to 1.8.x, `Microsoft.Agents.Extensions.MSTeams` versioned **separately** from the
+`Hosting.AspNetCore`/`Authentication.Msal` pair (its 1.8.50 depends on their 1.8.77); from 1.9.205
+all three share a version. Dependabot's
 `microsoft-agents` group still covers all three; grouped bumps move each to its own latest, which
 is correct — just don't expect the version numbers to match.
 
