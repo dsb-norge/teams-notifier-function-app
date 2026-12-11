@@ -4,6 +4,7 @@ using Microsoft.Azure.Functions.Worker;
 using Microsoft.Agents.Builder;
 using Microsoft.Agents.Hosting.AspNetCore;
 using Microsoft.Extensions.Logging;
+using TeamsNotificationBot.Helpers;
 using static TeamsNotificationBot.Helpers.LogSanitizer;
 
 namespace TeamsNotificationBot.Functions;
@@ -32,6 +33,16 @@ public class BotMessagesFunction
             Sanitize(req.Headers["X-Forwarded-For"].FirstOrDefault()
                 ?? req.HttpContext.Connection.RemoteIpAddress?.ToString()
                 ?? "unknown"));
+
+        var auth = await BotRequestAuthentication.AuthenticateAsync(req.HttpContext);
+        if (!auth.Succeeded)
+        {
+            if (auth.Configured)
+                _logger.LogWarning("BotMessages: rejected unauthenticated request: {Reason}", Sanitize(auth.FailureReason));
+            else
+                _logger.LogError("BotMessages: rejected request, inbound token validation is not configured: {Reason}", Sanitize(auth.FailureReason));
+            return new UnauthorizedResult();
+        }
 
         try
         {

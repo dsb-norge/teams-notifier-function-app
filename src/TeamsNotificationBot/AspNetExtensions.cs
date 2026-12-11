@@ -3,6 +3,10 @@
 //
 // Copied from: https://github.com/microsoft/Agents/blob/main/samples/dotnet/quickstart/AspNetExtensions.cs
 // Provides AddAgentAspNetAuthentication() for inbound JWT validation of Bot Framework and Entra ID tokens.
+//
+// It only registers the JwtBearer scheme. The isolated worker runs no ASP.NET Core authentication
+// middleware, so nothing calls the scheme on its own: BotMessagesFunction authenticates each request
+// explicitly (BotRequestAuthentication) before the adapter sees it.
 
 using Microsoft.Agents.Authentication;
 using Microsoft.Agents.Core;
@@ -139,7 +143,7 @@ public static class AspNetExtensions
                     {
                         context.Options.TokenValidationParameters.ConfigurationManager = _openIdMetadataCache.GetOrAdd(validationOptions.AzureBotServiceOpenIdMetadataUrl, key =>
                         {
-                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.AzureBotServiceOpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), new HttpClient())
+                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.AzureBotServiceOpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(new HttpClient()))
                             {
                                 AutomaticRefreshInterval = openIdMetadataRefresh
                             };
@@ -149,7 +153,7 @@ public static class AspNetExtensions
                     {
                         context.Options.TokenValidationParameters.ConfigurationManager = _openIdMetadataCache.GetOrAdd(validationOptions.OpenIdMetadataUrl, key =>
                         {
-                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.OpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), new HttpClient())
+                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.OpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(new HttpClient()))
                             {
                                 AutomaticRefreshInterval = openIdMetadataRefresh
                             };
@@ -195,5 +199,11 @@ public static class AspNetExtensions
         public string? OpenIdMetadataUrl { get; set; }
         public bool AzureBotServiceTokenHandling { get; set; } = true;
         public TimeSpan? OpenIdMetadataRefresh { get; set; }
+
+        /// <summary>
+        /// Where the OpenID metadata and signing keys are read from. Null in production (HTTPS from
+        /// the metadata URLs above); tests serve their own keys. Internal, so configuration never binds it.
+        /// </summary>
+        internal IDocumentRetriever? DocumentRetriever { get; set; }
     }
 }

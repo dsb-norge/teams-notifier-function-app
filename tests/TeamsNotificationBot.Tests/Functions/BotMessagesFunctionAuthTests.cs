@@ -1,0 +1,244 @@
+using System.Security.Claims;
+using System.Text;
+using Microsoft.Agents.Authentication;
+using Microsoft.Agents.Builder;
+using Microsoft.Agents.Hosting.AspNetCore;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.IdentityModel.Tokens;
+using Moq;
+using TeamsNotificationBot.Functions;
+using TeamsNotificationBot.Tests.Helpers;
+using Xunit;
+
+namespace TeamsNotificationBot.Tests.Functions;
+
+/// <summary>
+/// The bot endpoint with the real pieces Program.cs wires: the app's JwtBearer scheme
+/// (AspNetExtensions), the M365 Agents SDK's CloudAdapter with its background turn queue, and the
+/// OutboundHostValidator read from configuration. Only the signing keys are the test's own
+/// (<see cref="TestBotFrameworkTokens"/>), and the agent records the turns that reach it.
+/// <para>
+/// These guard the SDK boundary across upgrades: whether a turn runs is decided by the app before
+/// the adapter is called, and the identity the adapter hands the turn must be the validated one.
+/// The 1.8 adapter decoded an unvalidated bearer token when nothing had authenticated the request;
+/// 1.10 trusts only the identity the host established.
+/// </para>
+/// </summary>
+public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
+{
+    private const string BotAppId = "11111111-2222-3333-4444-555555555555";
+    private const string TenantId = "66666666-7777-8888-9999-000000000000";
+
+    private readonly TestBotFrameworkTokens _tokens = new();
+    private readonly RecordingAgent _agent = new();
+    private ServiceProvider _provider = null!;
+    private List<IHostedService> _hosted = [];
+
+    public ValueTask InitializeAsync() => StartAsync(authConfigured: true);
+
+    public async ValueTask DisposeAsync()
+    {
+        await StopAsync();
+        _tokens.Dispose();
+    }
+
+    private async ValueTask StartAsync(bool authConfigured)
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                // As in appsettings.json: the adapter checks activity service URLs against
+                // Microsoft's hosts and the token's serviceurl claim.
+                ["OutboundHostValidator:Enabled"] = "true",
+            })
+            .Build();
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IConfiguration>(config);
+        services.AddLogging();
+        services.AddHttpClient();
+        services.AddSingleton(Mock.Of<IConnections>());
+        services.AddSingleton<IChannelServiceClientFactory, RestChannelServiceClientFactory>();
+        services.AddCloudAdapter();
+        services.AddSingleton<IAgent>(_agent);
+
+        if (authConfigured)
+        {
+            services.AddAgentAspNetAuthentication(new AspNetExtensions.TokenValidationOptions
+            {
+                Audiences = [BotAppId],
+                TenantId = TenantId,
+                AzureBotServiceOpenIdMetadataUrl = _tokens.MetadataUrl,
+                OpenIdMetadataUrl = _tokens.MetadataUrl,
+                DocumentRetriever = _tokens.Retriever,
+            });
+        }
+
+        _provider = services.BuildServiceProvider();
+        _hosted = _provider.GetServices<IHostedService>().ToList();
+        foreach (var service in _hosted)
+            await service.StartAsync(CancellationToken.None);
+    }
+
+    private async ValueTask StopAsync()
+    {
+        foreach (var service in _hosted)
+            await service.StopAsync(CancellationToken.None);
+        await _provider.DisposeAsync();
+    }
+
+    private async Task<(IActionResult Result, HttpContext Context)> PostAsync(
+        string? authorization, string serviceUrl = TestBotFrameworkTokens.TeamsServiceUrl)
+    {
+        var context = new DefaultHttpContext { RequestServices = _provider.CreateScope().ServiceProvider };
+        context.Response.Body = new MemoryStream();
+        var request = context.Request;
+        request.Method = "POST";
+        request.Path = "/api/messages";
+        request.ContentType = "application/json";
+        if (authorization != null)
+            request.Headers.Authorization = authorization;
+
+        var body = Encoding.UTF8.GetBytes($$"""
+            {
+              "type": "message",
+              "id": "activity-1",
+              "text": "help",
+              "channelId": "msteams",
+              "serviceUrl": "{{serviceUrl}}",
+              "from": { "id": "29:user", "aadObjectId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" },
+              "recipient": { "id": "28:{{BotAppId}}" },
+              "conversation": { "id": "a:conversation", "conversationType": "personal", "tenantId": "{{TenantId}}" },
+              "channelData": { "tenant": { "id": "{{TenantId}}" } }
+            }
+            """);
+        request.Body = new MemoryStream(body);
+        request.ContentLength = body.Length;
+
+        var function = new BotMessagesFunction(
+            _provider.GetRequiredService<IAgentHttpAdapter>(), _agent, NullLogger<BotMessagesFunction>.Instance);
+        var result = await function.Run(request);
+        return (result, context);
+    }
+
+    private async Task AssertRejectedAsync(string? authorization)
+    {
+        var (result, _) = await PostAsync(authorization);
+
+        Assert.IsType<UnauthorizedResult>(result);
+        await _agent.AssertNoTurnAsync();
+    }
+
+    [Fact]
+    public async Task ValidBotFrameworkToken_RunsTheTurn_WithTheValidatedIdentity()
+    {
+        var (result, context) = await PostAsync("Bearer " + _tokens.Create(BotAppId));
+
+        Assert.IsType<EmptyResult>(result);
+        Assert.Equal(StatusCodes.Status202Accepted, context.Response.StatusCode);
+
+        var turn = await _agent.WaitForTurnAsync();
+        Assert.True(turn.Identity.IsAuthenticated);
+        Assert.Equal(BotAppId, turn.Identity.FindFirst("aud")?.Value);
+        Assert.Equal(TestBotFrameworkTokens.BotFrameworkIssuer, turn.Identity.FindFirst("iss")?.Value);
+        Assert.Equal("help", turn.Text);
+    }
+
+    [Fact]
+    public Task NoAuthorizationHeader_IsRejected() => AssertRejectedAsync(null);
+
+    [Fact]
+    public Task EmptyAuthorizationHeader_IsRejected() => AssertRejectedAsync("");
+
+    [Fact]
+    public Task UnsignedToken_IsRejected() =>
+        AssertRejectedAsync("Bearer " + TestBotFrameworkTokens.Unsigned(BotAppId));
+
+    [Fact]
+    public Task TokenSignedWithAnotherKey_IsRejected()
+    {
+        using var otherKey = System.Security.Cryptography.RSA.Create(2048);
+        return AssertRejectedAsync("Bearer " + _tokens.Create(
+            BotAppId, signingKey: new RsaSecurityKey(otherKey) { KeyId = _tokens.SigningKey.KeyId }));
+    }
+
+    [Fact]
+    public Task ExpiredToken_IsRejected() =>
+        AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId, expires: DateTime.UtcNow.AddMinutes(-10)));
+
+    [Fact]
+    public Task TokenForAnotherBot_IsRejected() =>
+        AssertRejectedAsync("Bearer " + _tokens.Create("99999999-9999-9999-9999-999999999999"));
+
+    [Fact]
+    public Task TokenFromAnUntrustedIssuer_IsRejected() =>
+        AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId, issuer: "https://issuer.example.com"));
+
+    [Fact]
+    public Task MalformedToken_IsRejected_NotAServerError() =>
+        AssertRejectedAsync("Bearer abc.def.ghi");
+
+    [Fact]
+    public Task NonBearerScheme_IsRejected() =>
+        AssertRejectedAsync("Basic dXNlcjpwYXNz");
+
+    [Fact]
+    public async Task ValidToken_ForAServiceUrlOnAnotherHost_DoesNotRunTheTurn()
+    {
+        // The token's serviceurl claim is Teams; the activity asks the bot to answer elsewhere.
+        var (_, context) = await PostAsync(
+            "Bearer " + _tokens.Create(BotAppId), serviceUrl: "https://attacker.example.com/");
+
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        await _agent.AssertNoTurnAsync();
+    }
+
+    [Fact]
+    public async Task ValidToken_WhoseServiceUrlIsNotAMicrosoftHost_DoesNotRunTheTurn()
+    {
+        const string elsewhere = "https://attacker.example.com/";
+        var (_, context) = await PostAsync(
+            "Bearer " + _tokens.Create(BotAppId, serviceUrl: elsewhere), serviceUrl: elsewhere);
+
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        await _agent.AssertNoTurnAsync();
+    }
+
+    [Fact]
+    public async Task TokenValidationNotConfigured_RejectsEveryRequest()
+    {
+        await StopAsync();
+        await StartAsync(authConfigured: false);
+
+        await AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId));
+    }
+
+    /// <summary>Records the turns the adapter runs.</summary>
+    private sealed class RecordingAgent : IAgent
+    {
+        private readonly TaskCompletionSource<Turn> _turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task OnTurnAsync(ITurnContext turnContext, CancellationToken cancellationToken = default)
+        {
+            _turn.TrySetResult(new Turn(turnContext.Identity, turnContext.Activity.Text));
+            return Task.CompletedTask;
+        }
+
+        public async Task<Turn> WaitForTurnAsync() =>
+            await _turn.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        public async Task AssertNoTurnAsync()
+        {
+            // Message turns run on the adapter's background queue: give one that was queued time to start.
+            await Task.Delay(TimeSpan.FromMilliseconds(300));
+            Assert.False(_turn.Task.IsCompleted, "The agent ran a turn for a request that should have been rejected.");
+        }
+    }
+
+    private sealed record Turn(ClaimsIdentity Identity, string? Text);
+}
