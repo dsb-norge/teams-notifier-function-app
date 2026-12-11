@@ -145,16 +145,15 @@ public static class AspNetExtensions
                         issuer, appId, context.Options.TokenValidationParameters.ValidAudiences?.FirstOrDefault() ?? "unknown");
                     return Task.CompletedTask;
                 },
-                OnForbidden = context =>
-                {
-                    var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("AspNetExtensions.JwtBearer");
-                    logger.LogWarning("JWT forbidden: {Result}", context.Result?.ToString() ?? "no details");
-                    return Task.CompletedTask;
-                },
+                // No OnForbidden: forbidding is done by authorization middleware, which the isolated
+                // worker doesn't run; BotRequestAuthentication only authenticates.
                 OnAuthenticationFailed = context =>
                 {
+                    // Debug, and without the exception: BotMessagesFunction already logs every rejection
+                    // with this message as a warning. Logging the exception made each rejected request,
+                    // forged or not, an App Insights exception as well.
                     var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("AspNetExtensions.JwtBearer");
-                    logger.LogError(context.Exception, "JWT authentication failed: {Message}", context.Exception?.Message ?? "no details");
+                    logger.LogDebug("JWT authentication failed: {Message}", context.Exception?.Message ?? "no details");
                     return Task.CompletedTask;
                 }
             };
