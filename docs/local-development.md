@@ -9,7 +9,7 @@ This guide covers running the Teams Notification Bot function app on your local 
 | Tool | Install |
 |------|---------|
 | .NET 10 SDK | At or above the `global.json` floor. `dotnet --list-sdks` should include one; an older SDK fails with *"A compatible .NET SDK was not found"* |
-| Azure Functions Core Tools v4 | `func --version` should show `4.x` |
+| Azure Functions Core Tools v4 | `func --version` should show `4.17.0` or later; see [§8](#8-troubleshooting-local-development) for what fails on 4.16 |
 | Azurite | `npm install -g azurite` |
 | jq | `sudo apt install jq` (needed for online mode) |
 | Azure CLI | Needed for online mode, and offline for adding an alias to Azurite ([§3](#3-offline-mode)) |
@@ -239,6 +239,7 @@ tests/TeamsNotificationBot.Tests/
 
 | Symptom | Cause | Fix |
 |---------|-------|-----|
+| `func host start` fails with `Could not load file or assembly 'System.Memory.Data, Version=10.0.0.3'` | Core Tools 4.16 or older: its host ships `System.Memory.Data` 8.0.1, and the queue extension (`Microsoft.Azure.Functions.Worker.Extensions.Storage.Queues` 5.5.6, since 2.3.2) needs 10.0.0.3. Deployed apps are unaffected: the Azure host is newer. | Update Core Tools to 4.17.0 or later, which bundles `System.Memory.Data` 10.0 (the assembly's version was checked in the 4.17.0 release package; starting the app on 4.17.0 has not been tried yet). |
 | `func host start` fails with storage error | Azurite not running | Start Azurite: `azurite --silent --location /tmp/azurite --skipApiVersionCheck` |
 | `API version not supported by Azurite` | Missing `--skipApiVersionCheck` flag | Restart Azurite with the flag. This is required because .NET 10 Azure SDK uses a newer storage API version. |
 | `setup-local.sh online` fails with permissions error | Missing RBAC role or wrong subscription | Run `az account set --subscription "<subscription-id>"` and assign `Storage Table Data Reader` to your user. |
