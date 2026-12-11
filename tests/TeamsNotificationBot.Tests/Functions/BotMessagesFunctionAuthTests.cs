@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
@@ -39,6 +40,7 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
     // A second issuer with its own metadata and keys, standing in for Entra ID.
     private readonly TestBotFrameworkTokens _entra = new();
     private readonly RecordingAgent _agent = new();
+    private readonly RecordingLoggerProvider _logs = new();
     private ServiceProvider _provider = null!;
     private List<IHostedService> _hosted = [];
 
@@ -57,7 +59,12 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
 
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(config);
-        services.AddLogging();
+        // As Program.cs filters them, and with the appsettings.json levels in case the host applies them.
+        services.AddLogging(logging => logging
+            .SetMinimumLevel(LogLevel.Trace)
+            .AddConfiguration(config.GetSection("Logging"))
+            .AddProvider(_logs));
+        services.Configure<LoggerFilterOptions>(LogFilters.Apply);
         // As Program.cs registers it: the adapter checks activity service URLs against the
         // configured hosts, HTTPS only, and against the token's serviceurl claim.
         services.AddSingleton<IOutboundHostValidator>(ServiceUrlValidator.FromConfiguration(config));
@@ -166,6 +173,35 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
             () => PostAsync("Bearer " + _tokens.Create(BotAppId), adapter: adapter.Object));
 
         Assert.Equal("internal detail", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("forged")]
+    [InlineData("malformed")]
+    public async Task RejectedToken_IsNotLoggedWithAnException(string kind)
+    {
+        // Application Insights turns every log entry that carries an exception into an exception
+        // record, and JwtBearerHandler logs each token it rejects with one. A forged request must
+        // cost a warning (BotMessagesFunction's), not an exception.
+        var token = kind == "forged"
+            ? _entra.Create(BotAppId, issuer: "https://login.microsoftonline.com/" + TenantId + "/v2.0")
+            : "abc.def.ghi";
+
+        var (result, _) = await PostAsync("Bearer " + token);
+
+        Assert.IsType<UnauthorizedResult>(result);
+        Assert.DoesNotContain(_logs.Entries, e => e.Exception != null);
+    }
+
+    [Fact]
+    public async Task AcceptedToken_IsLogged_WithItsIssuer()
+    {
+        // The positive control for the test above: the scheme's own log lines are captured.
+        await PostAsync("Bearer " + _tokens.Create(BotAppId));
+        await _agent.WaitForTurnAsync();
+
+        Assert.Contains(_logs.Entries, e => e.Message.StartsWith(
+            "JWT validated: issuer=" + TestBotFrameworkTokens.BotFrameworkIssuer, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -323,4 +359,22 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
     }
 
     private sealed record Turn(ClaimsIdentity Identity, string? Text);
+
+    private sealed class RecordingLoggerProvider : ILoggerProvider
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<(string Category, LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();
+
+        public ILogger CreateLogger(string categoryName) => new Logger(this, categoryName);
+
+        public void Dispose() { }
+
+        private sealed class Logger(RecordingLoggerProvider owner, string category) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                owner.Entries.Enqueue((category, logLevel, formatter(state, exception), exception));
+        }
+    }
 }

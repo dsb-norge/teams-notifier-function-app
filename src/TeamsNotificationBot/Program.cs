@@ -155,16 +155,8 @@ var host = new HostBuilder()
         services.AddSingleton<Microsoft.ApplicationInsights.Extensibility.ITelemetryInitializer,
             TeamsNotificationBot.Helpers.TokenRedactingTelemetryInitializer>();
 
-        // Override the Application Insights default logging filter that suppresses Info-level logs
-        services.Configure<LoggerFilterOptions>(options =>
-        {
-            LoggerFilterRule? toRemove = options.Rules.FirstOrDefault(rule => rule.ProviderName
-                == "Microsoft.Extensions.Logging.ApplicationInsights.ApplicationInsightsLoggerProvider");
-            if (toRemove is not null)
-            {
-                options.Rules.Remove(toRemove);
-            }
-        });
+        // Information reaches Application Insights; the JwtBearer handler's per-token noise doesn't.
+        services.Configure<LoggerFilterOptions>(LogFilters.Apply);
 
         // M365 Agents SDK: HTTP clients (needed by MSAL and RestChannelServiceClientFactory)
         services.AddHttpClient();
