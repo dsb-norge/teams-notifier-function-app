@@ -174,13 +174,13 @@ sequenceDiagram
 
     Note over FuncApp: /api/messages is excluded<br/>from EasyAuth (configured<br/>in Terraform excludedPaths)
 
-    FuncApp->>CloudAdapter: Forward request
+    FuncApp->>FuncApp: Validate JWT (BotRequestAuthentication):<br/>signature (Bot Framework keys),<br/>issuer, audience (<bot-app-id>), lifetime
 
-    CloudAdapter->>CloudAdapter: Validate JWT internally:<br/>issuer (login.botframework.com),<br/>audience (<bot-app-id>)
-
-    alt Invalid token
-        CloudAdapter-->>BFC: 401 Unauthorized
+    alt Missing or invalid token
+        FuncApp-->>BFC: 401 Unauthorized
     else Valid token
+        FuncApp->>CloudAdapter: Forward request with the validated identity
+        CloudAdapter->>CloudAdapter: Check the activity's serviceUrl<br/>(Microsoft hosts, same host as the token's serviceurl claim)
         CloudAdapter->>Handler: Process activity
 
         Note over Handler: Handle message,<br/>conversationUpdate, etc.
@@ -200,10 +200,29 @@ sequenceDiagram
 **Why `/api/messages` is excluded from EasyAuth:**
 
 EasyAuth would strip or reject the Bot Framework Authorization header because it uses a different
-issuer (`login.botframework.com`) and audience (`<bot-app-id>`) than what EasyAuth expects. The
-CloudAdapter in the M365 Agents SDK performs its own JWT validation with the correct Bot Framework
-parameters. This exclusion is configured in Terraform via `excludedPaths` on the auth settings
-resource.
+issuer (`login.botframework.com`) and audience (`<bot-app-id>`) than what EasyAuth expects. This
+exclusion is configured in Terraform via `excludedPaths` on the auth settings resource.
+
+**Who validates the Bot Framework token:**
+
+The app does, in `BotMessagesFunction`, before the adapter sees the request
+(`Helpers/BotRequestAuthentication.cs`). `AddAgentAspNetAuthentication()` registers a JwtBearer
+scheme with the Bot Framework and Entra ID signing keys, issuers and the bot's app ID as audience,
+but the isolated worker runs no ASP.NET Core authentication middleware, so nothing invokes that
+scheme on its own. The M365 Agents SDK does not validate the token either: `CloudAdapter` takes
+the caller's identity from `HttpContext.User`, and 1.8 decoded an unvalidated bearer token when
+that was empty. So the function authenticates each request explicitly and answers 401 to a request
+without a valid token, and to every request if `TokenValidation` is missing or disabled.
+
+A validated token is not enough on its own: the activity names the `serviceUrl` the bot answers to,
+with the bot's own Bot Framework token. `OutboundHostValidator` in `appsettings.json` makes the
+adapter refuse an activity whose `serviceUrl` is not a Bot Framework or Teams host, or not on the
+host of the token's `serviceurl` claim, and `BotService` applies the same check before every
+proactive turn, since stored conversation references come from inbound activities.
+
+The signing keys are fetched at runtime from `login.botframework.com` (Bot Framework tokens) and
+`login.microsoftonline.com` (Entra ID tokens), so the function's egress must allow both. A blocked
+fetch shows as `BotMessages: rejected unauthenticated request` warnings for every Teams message.
 
 **Why `signInAudience` must be `AzureADMultipleOrgs`:**
 

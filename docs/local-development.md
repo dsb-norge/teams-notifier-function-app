@@ -42,7 +42,7 @@ Functions available at:
 | GetAliases | `GET /api/v1/aliases` |
 | Health | `GET /api/health` |
 | CheckIn | `POST /api/v1/checkin/{alias}` |
-| BotMessages | `POST /api/messages` |
+| BotMessages | `POST /api/messages` (answers 401 locally: it accepts only a token Azure Bot Service signed, and there is no anonymous mode) |
 | OpenApi | `GET /api/v1/openapi.yaml` |
 | QueueProcessor | Queue trigger (automatic) |
 | PoisonQueueMonitor | Queue trigger (automatic) |

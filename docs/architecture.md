@@ -81,7 +81,7 @@ sequenceDiagram
 
 ### M4: Inbound Bot Messages
 
-Users interact with the bot in Teams via @mentions and direct messages. The Bot Framework Connector delivers activities to the function app, where the M365 Agents SDK validates JWT tokens and dispatches commands.
+Users interact with the bot in Teams via @mentions and direct messages. The Bot Framework Connector delivers activities to the function app, where `BotMessagesFunction` validates the Bot Framework JWT and the M365 Agents SDK dispatches commands.
 
 ```mermaid
 sequenceDiagram
@@ -89,7 +89,7 @@ sequenceDiagram
     participant Teams as Microsoft Teams
     participant Connector as Bot Framework<br/>Connector
     participant FuncApp as Function App<br/>POST /api/messages
-    participant Adapter as CloudAdapter<br/>(JWT validation)
+    participant Adapter as CloudAdapter
     participant Handler as TeamsBotHandler
     participant Tables as Table Storage
 
@@ -97,8 +97,9 @@ sequenceDiagram
     Teams->>Connector: Route activity
     Connector->>FuncApp: POST /api/messages<br/>Authorization: Bearer JWT
     Note over FuncApp: /api/messages excluded<br/>from EasyAuth
+    FuncApp->>FuncApp: Validate Bot Framework JWT<br/>(401 if missing or invalid)
     FuncApp->>Adapter: ProcessAsync(request, response, agent)
-    Adapter->>Adapter: Validate Bot Framework JWT<br/>(M365 Agents SDK)
+    Adapter->>Adapter: Check serviceUrl host
     Adapter->>Handler: OnMessageActivityAsync
 
     alt help
@@ -188,7 +189,7 @@ Azure Functions Flex Consumption plan (FC1 SKU), running .NET 10 on the isolated
 **Authentication layers:**
 
 - **API endpoints** (`/api/v1/*`): EasyAuth (Entra ID) validates Bearer tokens; AuthMiddleware checks the `Notifications.Send` app role; ThrottlingTroll enforces rate limits (60 req/60s per principal).
-- **Bot endpoint** (`/api/messages`): Excluded from EasyAuth. CloudAdapter validates Bot Framework JWT tokens internally via the M365 Agents SDK.
+- **Bot endpoint** (`/api/messages`): Excluded from EasyAuth. `BotMessagesFunction` validates the Bot Framework JWT (signature, issuer, audience, lifetime) before the adapter runs, and the adapter's `OutboundHostValidator` refuses a `serviceUrl` outside Bot Framework and Teams hosts. See [Authentication](authentication.md#4-bot-framework-authentication).
 - **Health and OpenAPI**: No authentication required.
 
 ### Storage Account
