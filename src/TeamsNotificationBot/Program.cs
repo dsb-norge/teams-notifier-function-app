@@ -179,6 +179,12 @@ var host = new HostBuilder()
         // (needed by CloudAdapter to send responses back through Bot Framework)
         services.AddSingleton<IChannelServiceClientFactory, RestChannelServiceClientFactory>();
 
+        // M365 Agents SDK: the service URLs the bot may talk to (appsettings.json "OutboundHostValidator").
+        // Registered once so CloudAdapter (inbound activities) and BotService (proactive turns) check
+        // against the same instance; CloudAdapter would otherwise build its own from the same section.
+        services.AddSingleton<IOutboundHostValidator>(new OutboundHostValidator(
+            context.Configuration.GetSection("OutboundHostValidator").Get<OutboundHostValidatorOptions>()));
+
         // M365 Agents SDK: CloudAdapter as IAgentHttpAdapter + dependencies
         services.AddCloudAdapter();
 

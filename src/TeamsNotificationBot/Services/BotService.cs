@@ -32,6 +32,7 @@ public class BotService : IBotService
     private readonly ILogger<BotService> _logger;
     private readonly IConnections _connections;
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IOutboundHostValidator? _hostValidator;
 
     // A singleton, like the service: the cache outlives single sends.
     private readonly RosterCache _rosters = new(TimeProvider.System);
@@ -44,8 +45,10 @@ public class BotService : IBotService
         ILogger<BotService> logger,
         IConnections connections,
         IHttpClientFactory httpClientFactory,
-        [FromKeyedServices("teamlookup")] TableClient teamLookupTable)
+        [FromKeyedServices("teamlookup")] TableClient teamLookupTable,
+        IOutboundHostValidator? hostValidator = null)
     {
+        _hostValidator = hostValidator;
         _adapter = adapter;
         _tableClient = tableClient;
         _teamLookupTable = teamLookupTable;
@@ -160,6 +163,7 @@ public class BotService : IBotService
     /// </summary>
     private async Task ContinueAsync(ConversationReference reference, AgentCallbackHandler callback)
     {
+        EnsureAllowedServiceUrl(reference.ServiceUrl);
         Task? turn = null;
         await _adapter.ContinueConversationAsync(
             AgentClaims.CreateIdentity(_botAppId),
@@ -175,6 +179,23 @@ public class BotService : IBotService
 
         if (turn != null)
             await turn;
+    }
+
+    /// <summary>
+    /// Refuses a proactive turn whose service URL is not one the bot may send to. Every proactive
+    /// call sends the bot's Bot Framework token to the service URL of a stored reference, and a
+    /// reference is stored from inbound activities. The SDK's outbound host validator checks inbound
+    /// activities, but before Microsoft.Agents 1.9 not proactive ones; this keeps the check in one
+    /// place for both (it is the same validator instance, registered once in Program.cs).
+    /// </summary>
+    private void EnsureAllowedServiceUrl(string? serviceUrl)
+    {
+        if (_hostValidator is { Enabled: true } && !_hostValidator.IsAllowed(serviceUrl ?? string.Empty))
+        {
+            _logger.LogError("Refused a proactive turn to a service URL outside the allowed hosts: {ServiceUrl}",
+                Helpers.LogSanitizer.Sanitize(serviceUrl));
+            throw new InvalidOperationException("The conversation's service URL is not an allowed Bot Framework host.");
+        }
     }
 
     /// <summary>
@@ -333,6 +354,7 @@ public class BotService : IBotService
     private async Task CreatePersonalConversationAsync(
         ConversationReference teamReference, ChannelAccount member, string objectId)
     {
+        EnsureAllowedServiceUrl(teamReference.ServiceUrl);
         var tenantId = teamReference.Conversation.TenantId;
         var parameters = new ConversationParameters
         {
