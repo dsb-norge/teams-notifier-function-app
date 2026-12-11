@@ -73,6 +73,9 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
             {
                 Audiences = [BotAppId],
                 TenantId = TenantId,
+                // The issuers the deployed app accepts, from its appsettings.json.
+                ValidIssuers = ProductionAppSettingsTests.Load()
+                    .GetSection("TokenValidation:ValidIssuers").Get<List<string>>(),
                 AzureBotServiceOpenIdMetadataUrl = _tokens.MetadataUrl,
                 OpenIdMetadataUrl = _tokens.MetadataUrl,
                 DocumentRetriever = _tokens.Retriever,
@@ -178,6 +181,20 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
     [Fact]
     public Task TokenFromAnUntrustedIssuer_IsRejected() =>
         AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId, issuer: "https://issuer.example.com"));
+
+    // Entra issues an app-only token for the bot's app ID to any app or managed identity in the
+    // tenant. Teams only ever sends Bot Connector tokens, so the tenant's issuers must not pass.
+    [Theory]
+    [InlineData("https://login.microsoftonline.com/" + TenantId + "/v2.0")]
+    [InlineData("https://sts.windows.net/" + TenantId + "/")]
+    public Task TokenIssuedByTheTenant_IsRejected(string issuer) =>
+        AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId, issuer: issuer));
+
+    [Theory]
+    [InlineData("https://login.microsoftonline.com/d6d49420-f39b-4df7-a1dc-d59a935871db/v2.0")]
+    [InlineData("https://sts.windows.net/f8cdef31-a31e-4b4a-93e4-5f571e91255a/")]
+    public Task TokenIssuedByAnotherMicrosoftTenant_IsRejected(string issuer) =>
+        AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId, issuer: issuer));
 
     [Fact]
     public Task MalformedToken_IsRejected_NotAServerError() =>
