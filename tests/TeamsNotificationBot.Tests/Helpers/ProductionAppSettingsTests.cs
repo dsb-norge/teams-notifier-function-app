@@ -37,7 +37,7 @@ public class ProductionAppSettingsTests
         Assert.False(section.GetValue("IncludeDefaultMicrosoftHosts", true));
         Assert.Equal(
             ["botframework.com", "smba.trafficmanager.net", "teams.microsoft.com", "teams.microsoft.us"],
-            section.GetSection("Hosts").Get<string[]>());
+            section.GetSection("Hosts").Get<string[]>() ?? []);
     }
 
     [Fact]
@@ -45,7 +45,7 @@ public class ProductionAppSettingsTests
     {
         // An empty list makes AspNetExtensions fall back to its defaults, which include this
         // tenant's Entra issuers.
-        var issuers = Load().GetSection("TokenValidation:ValidIssuers").Get<string[]>();
+        var issuers = Load().GetSection("TokenValidation:ValidIssuers").Get<string[]>() ?? [];
 
         Assert.Equal(["https://api.botframework.com"], issuers);
     }

@@ -36,6 +36,8 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
     private const string TenantId = "66666666-7777-8888-9999-000000000000";
 
     private readonly TestBotFrameworkTokens _tokens = new();
+    // A second issuer with its own metadata and keys, standing in for Entra ID.
+    private readonly TestBotFrameworkTokens _entra = new();
     private readonly RecordingAgent _agent = new();
     private ServiceProvider _provider = null!;
     private List<IHostedService> _hosted = [];
@@ -46,6 +48,7 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
     {
         await StopAsync();
         _tokens.Dispose();
+        _entra.Dispose();
     }
 
     private async ValueTask StartAsync(bool authConfigured)
@@ -74,8 +77,8 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
                 ValidIssuers = ProductionAppSettingsTests.Load()
                     .GetSection("TokenValidation:ValidIssuers").Get<List<string>>(),
                 AzureBotServiceOpenIdMetadataUrl = _tokens.MetadataUrl,
-                OpenIdMetadataUrl = _tokens.MetadataUrl,
-                DocumentRetriever = _tokens.Retriever,
+                OpenIdMetadataUrl = _entra.MetadataUrl,
+                DocumentRetriever = new EitherRetriever(_tokens, _entra),
             });
         }
 
@@ -147,6 +150,30 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
         Assert.Equal(BotAppId, turn.Identity.FindFirst("aud")?.Value);
         Assert.Equal(TestBotFrameworkTokens.BotFrameworkIssuer, turn.Identity.FindFirst("iss")?.Value);
         Assert.Equal("help", turn.Text);
+    }
+
+    [Fact]
+    public async Task ConcurrentTokensFromAnotherIssuer_DoNotMakeGenuineTokensFail()
+    {
+        // The sample's OnMessageReceived picked the signing keys per request by writing the
+        // unvalidated token's issuer into the scheme's shared options, so a concurrent token from
+        // another issuer could make a genuine one be checked against the wrong keys.
+        const int pairs = 200;
+        var genuine = _tokens.Create(BotAppId);
+        var other = _entra.Create(BotAppId, issuer: "https://login.microsoftonline.com/" + TenantId + "/v2.0");
+
+        var requests = Enumerable.Range(0, pairs * 2)
+            .Select(i => Task.Run(async () =>
+            {
+                var isGenuine = i % 2 == 0;
+                var (result, _) = await PostAsync("Bearer " + (isGenuine ? genuine : other));
+                return (isGenuine, rejected: result is UnauthorizedResult);
+            }))
+            .ToList();
+        var results = await Task.WhenAll(requests);
+
+        Assert.DoesNotContain(results, r => r.isGenuine && r.rejected);
+        Assert.All(results.Where(r => !r.isGenuine), r => Assert.True(r.rejected));
     }
 
     [Fact]
@@ -245,6 +272,16 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
         await StartAsync(authConfigured: false);
 
         await AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId));
+    }
+
+    /// <summary>Serves both issuers' metadata, as the network would.</summary>
+    private sealed class EitherRetriever(TestBotFrameworkTokens first, TestBotFrameworkTokens second)
+        : Microsoft.IdentityModel.Protocols.IDocumentRetriever
+    {
+        public Task<string> GetDocumentAsync(string address, CancellationToken cancel) =>
+            address.Contains(new Uri(first.MetadataUrl).Segments[1], StringComparison.Ordinal)
+                ? first.Retriever.GetDocumentAsync(address, cancel)
+                : second.Retriever.GetDocumentAsync(address, cancel);
     }
 
     /// <summary>Records the turns the adapter runs.</summary>

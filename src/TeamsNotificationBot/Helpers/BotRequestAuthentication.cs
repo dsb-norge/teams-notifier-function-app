@@ -39,8 +39,8 @@ public static class BotRequestAuthentication
         }
         catch (Exception ex) when (ex is ArgumentException or FormatException or System.Text.Json.JsonException)
         {
-            // The scheme's OnMessageReceived parses the token to pick the metadata URL; a token that
-            // is not a JWT at all throws there.
+            // The JwtBearer handler reports a token that is not a JWT as a failure; this keeps a
+            // parse error thrown from the scheme's events a 401 rather than a 500.
             return BotAuthenticationResult.Fail($"Malformed bearer token ({ex.GetType().Name}).");
         }
 
