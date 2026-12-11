@@ -19,9 +19,9 @@ namespace TeamsNotificationBot.Tests.Services;
 /// Tests the opportunistic ChannelName and TeamName backfills on the list-aliases read path.
 ///
 /// These are the only handler tests that let the Teams channel-list API call actually succeed.
-/// The TeamsAgentExtension before-turn hook builds the Teams ApiClient from the options'
-/// IHttpClientFactory, so the seam is a stub HttpClient (handed to TestAgentOptions) whose
-/// message handler answers the real SDK request with canned channel-list JSON.
+/// The TeamsAgentExtension before-turn hook builds the Teams ApiClient on the turn's connector
+/// transport, so the seam is a stub message handler (handed to TurnContextStub.Wrap) that answers
+/// the SDK's real request with canned channel-list JSON.
 /// </summary>
 public class TeamsBotHandlerChannelNameBackfillTests : IDisposable
 {
@@ -47,11 +47,10 @@ public class TeamsBotHandlerChannelNameBackfillTests : IDisposable
     public TeamsBotHandlerChannelNameBackfillTests()
     {
         _stubHandler = new CapturingStubHandler(() => _channelListJson);
-        var stubHttpClient = new HttpClient(_stubHandler);
-        _disposables.Add(stubHttpClient);
+        _disposables.Add(_stubHandler);
 
         _handler = new TeamsBotHandler(
-            TestAgentOptions.Create(teamsApiHttpClient: stubHttpClient),
+            TestAgentOptions.Create(),
             _botService.Object,
             _aliasService.Object,
             _teamLookupTable.Object,
@@ -92,8 +91,8 @@ public class TeamsBotHandlerChannelNameBackfillTests : IDisposable
 
     /// <summary>
     /// Builds a turn context for a list-aliases message. When <paramref name="inTeamChannel"/> is
-    /// true the activity carries team channel data, and the class-level stub HttpClient (behind
-    /// the options' IHttpClientFactory) answers the channel-list request with
+    /// true the activity carries team channel data, and the class-level stub handler (behind the
+    /// turn's connector transport) answers the channel-list request with
     /// <paramref name="channelListJson"/>.
     /// </summary>
     private Mock<ITurnContext<IMessageActivity>> CreateListAliasesContext(
@@ -124,14 +123,14 @@ public class TeamsBotHandlerChannelNameBackfillTests : IDisposable
             });
         }
 
-        return TurnContextStub.Wrap<IMessageActivity>(activity);
+        return TurnContextStub.Wrap<IMessageActivity>(activity, _stubHandler);
     }
 
     /// <summary>
     /// Answers the channel-list request with the canned JSON and records the request the SDK
-    /// actually issued, so tests can pin the hand-built URL and the Authorization header in
-    /// Helpers/TeamsChannelList (both moved from SDK code into first-party code in the MSTeams
-    /// migration — a URL typo would otherwise stay green against a production 404).
+    /// actually issued, so tests can pin the URL and the Authorization header the SDK's Teams
+    /// client sends (a URL or auth change in an SDK bump would otherwise stay green against a
+    /// production 404 or 401).
     /// </summary>
     private sealed class CapturingStubHandler(Func<string?> channelListJson) : HttpMessageHandler
     {
@@ -167,8 +166,8 @@ public class TeamsBotHandlerChannelNameBackfillTests : IDisposable
         _botService.Verify(s => s.TryUpdateChannelNameAsync(
             TeamGuid, ChannelId, "platform - alerts"), Times.Once);
 
-        // Pin the request TeamsChannelList hand-builds (URL shape + escaping) and that the
-        // token from the options' IConnections actually reaches the wire.
+        // Pin the request the SDK's Teams client sends (URL shape + escaping) and that the
+        // connector transport's token reaches the wire.
         Assert.Equal(
             $"https://smba.trafficmanager.net/emea/v3/teams/{Uri.EscapeDataString(TeamThreadId)}/conversations",
             _stubHandler.LastRequestUri!.AbsoluteUri);

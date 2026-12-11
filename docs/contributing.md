@@ -475,13 +475,15 @@ route to preserve behavior exactly. Before the rewrite, 30 dispatch-level tests
 conversation-reference auto-refresh, mention stripping, and card invokes through the public
 `IAgent.OnTurnAsync` seam — they ran unchanged (bar constructor options) against the new model.
 
-Two workarounds shipped with it. The first has since been lifted (see
-[`Microsoft.Kiota.Abstractions`](#microsoftkiotaabstractions-pin-dropped-2026-08-26) under Lifted
-constraints); the second still stands, with its revisit condition:
+Two workarounds shipped with it. Both have since been lifted (the first under
+[`Microsoft.Kiota.Abstractions`](#microsoftkiotaabstractions-pin-dropped-2026-08-26) in Lifted
+constraints, the second with the move to Agents 1.10, below):
 
 1. ~~**`Microsoft.Kiota.Abstractions` pinned at top level.**~~ Dropped 2026-08-26 when MSTeams
    1.8.50 shipped stable — see Lifted constraints below.
-2. **`Helpers/TeamsChannelList.cs` wraps the channel-list REST call.** `Microsoft.Teams.Api`
+2. ~~**`Helpers/TeamsChannelList.cs` wraps the channel-list REST call.**~~ Retired for inbound
+   turns 2026-12-11 with Microsoft.Agents 1.10.90 (see "Microsoft.Agents 1.10" below); what was
+   recorded then: `Microsoft.Teams.Api`
    2.0.9's `TeamClient.GetConversationsAsync` deserializes the response as a bare array, but the
    service returns `{"conversations":[...]}` — it throws `JsonException` on every real call
    (caught by the channel-name backfill tests, which replay captured wire JSON). The helper
@@ -499,15 +501,44 @@ constraints); the second still stands, with its revisit condition:
    check whether the new `GetConversationsAsync` reads the wrapper and the helper can go. Until
    then the Agents packages stay on 1.8.x. Keep the helper.
 
-Also note: up to 1.8.x, `Microsoft.Agents.Extensions.MSTeams` versioned **separately** from the
+Up to 1.8.x, `Microsoft.Agents.Extensions.MSTeams` versioned **separately** from the
 `Hosting.AspNetCore`/`Authentication.Msal` pair (its 1.8.50 depends on their 1.8.77); from 1.9.205
-all three share a version. Dependabot's
-`microsoft-agents` group still covers all three; grouped bumps move each to its own latest, which
-is correct — just don't expect the version numbers to match.
+all three share a version, and the `microsoft-agents` Dependabot group moves them together.
+
+#### Microsoft.Agents 1.8 → 1.10 (completed 2026-12-11)
+
+1.9 and 1.10 replaced the Teams client library (`Microsoft.Teams.Api`/`Common` 2.0.9 →
+`Microsoft.Teams.Apps`/`Core` 2.2.0) and tightened proactive validation. What changed here:
+
+- **Teams types.** `ChannelData` → `Microsoft.Teams.Apps.Schema.TeamsChannelData`, `Channel` →
+  `TeamsChannel`, `Team` → `Team` (same namespace). The handler reads channel data the same way.
+- **Channel listing.** Inbound turns use the SDK's client
+  (`GetTeamsClient(turnContext).Teams.GetConversationsAsync`), which reads the
+  `{"conversations":[...]}` wrapper correctly since teams.net 2.1. Proactive turns have no SDK
+  client (the AgentApplication pipeline doesn't run, and `ApiClient` has no public constructor in
+  2.x), so `Helpers/TeamsChannelList.cs` now calls the documented endpoint with plain `HttpClient`
+  and the bot's token, with no Teams library types.
+- **The before-turn hook.** `TeamsAgentExtension` builds its Teams client on the turn's
+  `IConnectorClient` and `IUserTokenClient`, which must implement `IRestTransport` (the adapter's
+  REST clients do), instead of on `Connections`/`HttpClientFactory`. `TurnContextStub.Wrap` gives
+  handler tests such clients, with an optional handler for the Teams API.
+- **Proactive references need a user.** `ContinueConversationAsync` refuses a reference without
+  `User.Id`. Channel references stored by channel enumeration had none, so every send to such a
+  channel would have failed. `BotService.ContinueAsync` stands the bot's ID in for a missing user
+  and keeps it out of what is sent, so Teams gets the same request as before; new enumerated rows
+  carry the installer as their user.
+- **Inbound authentication.** 1.10 trusts only the identity the host established. The function
+  already authenticates explicitly before the adapter runs (`BotRequestAuthentication`, see
+  [authentication.md](authentication.md#4-bot-framework-authentication)); nothing else was needed.
+  `AGENTSSDK_ALLOW_ANONYMOUS` is not set anywhere and must not be.
+
+`BotServiceRealAdapterTests` and `BotMessagesFunctionAuthTests` were written against 1.8.77 before
+the bump and run the SDK's real adapter: they caught the missing-user refusal, which the mocked
+`BotServiceSendTests` could not.
 
 Changes touching the bot turn pipeline, the Agents packages, or `BotService`'s proactive paths
-need the manual pass in [manual-verification.md](manual-verification.md) on dev — proactive send
-and channel enumeration have no automated coverage by design.
+need the manual pass in [manual-verification.md](manual-verification.md) on dev. The real-adapter
+tests cover the SDK up to the HTTP request; what Teams does with it is still only seen on dev.
 
 ### Dropped automation
 
@@ -550,8 +581,8 @@ The whole Kiota stack now resolves coherently on 2.0.0 alongside Graph.Core 4.0.
 `dotnet list package --vulnerable --include-transitive` reports nothing — the split-across-majors
 risk the ignore comment warned about resolved itself once Graph and Kiota moved as a set.
 
-Note this did **not** clear the second migration workaround: `Microsoft.Teams.Api` is still
-2.0.9 in the MSTeams 1.8.50 graph, so `Helpers/TeamsChannelList.cs` remains load-bearing.
+Note this did **not** clear the second migration workaround: `Microsoft.Teams.Api` was still
+2.0.9 in the MSTeams 1.8.50 graph. That went with the move to Agents 1.10 (above).
 
 
 #### `GitHubActionsTestLogger` (unpinned 2026-08-14, was held below 3.0.0)

@@ -492,7 +492,7 @@ public class TeamsBotHandlerLifecycleTests
     private static Mock<IConversations> ConnectorIn(Mock<ITurnContext<IMessageActivity>> turnContext)
     {
         var conversations = new Mock<IConversations>();
-        var connector = new Mock<IConnectorClient>();
+        var connector = TurnContextStub.ConnectorClient(turnContext.Object.Activity.ServiceUrl);
         connector.Setup(c => c.Conversations).Returns(conversations.Object);
         turnContext.Object.Services.Set(connector.Object);
         return conversations;

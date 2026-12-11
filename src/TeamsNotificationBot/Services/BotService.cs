@@ -10,7 +10,6 @@ using Microsoft.Agents.Hosting.AspNetCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TeamsNotificationBot.Models;
-using TeamsApi = Microsoft.Teams.Api;
 
 namespace TeamsNotificationBot.Services;
 
@@ -814,14 +813,11 @@ public class BotService : IBotService
     }
 
     /// <summary>
-    /// Builds an authenticated Teams ApiClient for a proactive turn and lists the team's
-    /// channels. Proactive callbacks from ContinueConversationAsync bypass the AgentApplication
-    /// turn pipeline, so the client the TeamsAgentExtension normally stashes in
-    /// turnContext.Services is absent — this replicates the SDK's own construction (token from
-    /// IConnections against the turn's ServiceUrl), but acquires the token asynchronously up
-    /// front instead of sync-over-async per request, and disposes the HTTP wrapper when done.
+    /// Lists the team's channels in a proactive turn, with the bot's token for the turn's service
+    /// URL from IConnections (see <see cref="Helpers.TeamsChannelList"/> for why not the SDK's
+    /// Teams client). The token is acquired asynchronously up front.
     /// </summary>
-    private async Task<IReadOnlyList<TeamsApi.Channel>> GetTeamChannelsProactiveAsync(
+    private async Task<IReadOnlyList<Helpers.TeamChannel>> GetTeamChannelsProactiveAsync(
         ITurnContext turnContext, string teamThreadId, CancellationToken cancellationToken)
     {
         string? token = null;
@@ -834,15 +830,9 @@ public class BotService : IBotService
                 [AuthenticationConstants.BotFrameworkDefaultScope]);
         }
 
-        using var teamsHttpClient = new Microsoft.Teams.Common.Http.HttpClient(
-            _httpClientFactory.CreateClient(nameof(BotService)));
-        if (token != null)
-            teamsHttpClient.Options.TokenFactory = () => token;
-
-        var apiClient = new TeamsApi.Clients.ApiClient(
-            turnContext.Activity.ServiceUrl, teamsHttpClient);
         return await Helpers.TeamsChannelList.GetTeamChannelsAsync(
-            apiClient, teamThreadId, cancellationToken);
+            _httpClientFactory.CreateClient(nameof(BotService)), turnContext.Activity.ServiceUrl, token,
+            teamThreadId, cancellationToken);
     }
 
     public async Task BatchRemoveTeamReferencesAsync(string teamId)

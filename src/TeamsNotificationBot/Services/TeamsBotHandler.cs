@@ -13,7 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TeamsNotificationBot.Helpers;
 using TeamsNotificationBot.Models;
-using TeamsApi = Microsoft.Teams.Api;
+using TeamsSchema = Microsoft.Teams.Apps.Schema;
 
 namespace TeamsNotificationBot.Services;
 
@@ -552,7 +552,7 @@ public class TeamsBotHandler : AgentApplication
         // The channel-list API requires the team thread ID (19:xxx@thread.tacv2), not the AAD group
         // GUID. We can only resolve this from the current turn context when the command is sent
         // from a team channel.
-        var channelData = turnContext.Activity.GetChannelData<TeamsApi.ChannelData>();
+        var channelData = turnContext.Activity.GetChannelData<TeamsSchema.TeamsChannelData>();
         var currentTeamThreadId = channelData?.Team?.Id;
 
         if (string.IsNullOrEmpty(currentTeamThreadId))
@@ -586,9 +586,7 @@ public class TeamsBotHandler : AgentApplication
                 return cache;
             }
 
-            // TeamsChannelList wraps the REST call — see its doc comment for why
-            // TeamClient.GetConversationsAsync can't be used.
-            var channels = await TeamsChannelList.GetTeamChannelsAsync(apiClient, currentTeamThreadId);
+            var channels = await apiClient.Teams.GetConversationsAsync(currentTeamThreadId) ?? [];
             foreach (var ch in channels)
             {
                 var name = ChannelNameResolver.Resolve(ch.Name, ch.Id, currentTeamThreadId);
@@ -1257,7 +1255,7 @@ public class TeamsBotHandler : AgentApplication
         ITurnContext turnContext, CancellationToken cancellationToken)
     {
         var conversationType = turnContext.Activity.Conversation?.ConversationType;
-        var channelData = turnContext.Activity.GetChannelData<TeamsApi.ChannelData>();
+        var channelData = turnContext.Activity.GetChannelData<TeamsSchema.TeamsChannelData>();
         var channelName = channelData?.Channel?.Name;
         var userName = turnContext.Activity.From?.Name;
 
@@ -1622,7 +1620,7 @@ public class TeamsBotHandler : AgentApplication
         CancellationToken cancellationToken)
     {
         var action = turnContext.Activity.Action;
-        var channelData = turnContext.Activity.GetChannelData<TeamsApi.ChannelData>();
+        var channelData = turnContext.Activity.GetChannelData<TeamsSchema.TeamsChannelData>();
         _logger.LogDebug("installationUpdate received: action={Action}, conversationType={Type}",
             LogSanitizer.Sanitize(action),
             LogSanitizer.Sanitize(turnContext.Activity.Conversation?.ConversationType));
@@ -1649,7 +1647,7 @@ public class TeamsBotHandler : AgentApplication
     /// events, so the team name comes from the teamlookup row those two events maintain.
     /// </summary>
     private async Task UpsertChannelReferenceAsync(
-        ITeamsTurnContext teamsContext, TeamsApi.Channel? channelInfo, string channelEvent)
+        ITeamsTurnContext teamsContext, TeamsSchema.TeamsChannel? channelInfo, string channelEvent)
     {
         var teamInfo = teamsContext.Activity.ChannelData?.Team;
         var (teamGuid, teamName) = await ResolveTeamAsync(teamInfo, needName: true);
@@ -1675,7 +1673,7 @@ public class TeamsBotHandler : AgentApplication
 
     private async Task OnChannelDeletedAsync(
         ITeamsTurnContext teamsContext, ITurnState turnState,
-        TeamsApi.Channel channelInfo, CancellationToken cancellationToken)
+        TeamsSchema.TeamsChannel channelInfo, CancellationToken cancellationToken)
     {
         var teamInfo = teamsContext.Activity.ChannelData?.Team;
         var teamGuid = await ResolveTeamGuidAsync(teamInfo);
@@ -1695,7 +1693,7 @@ public class TeamsBotHandler : AgentApplication
 
     private async Task OnTeamRenamedAsync(
         ITeamsTurnContext teamsContext, ITurnState turnState,
-        TeamsApi.Team teamInfo, CancellationToken cancellationToken)
+        TeamsSchema.Team teamInfo, CancellationToken cancellationToken)
     {
         var teamGuid = await ResolveTeamGuidAsync(teamInfo);
         var newTeamName = teamInfo?.Name;
@@ -1731,7 +1729,7 @@ public class TeamsBotHandler : AgentApplication
 
     private async Task OnTeamDeletedAsync(
         ITeamsTurnContext teamsContext, ITurnState turnState,
-        TeamsApi.Team teamInfo, CancellationToken cancellationToken)
+        TeamsSchema.Team teamInfo, CancellationToken cancellationToken)
     {
         var teamGuid = await ResolveTeamGuidAsync(teamInfo);
 
@@ -1749,7 +1747,7 @@ public class TeamsBotHandler : AgentApplication
     // --- Private helpers: install/uninstall ---
 
     private async Task HandleBotInstalledAsync(
-        ITurnContext turnContext, TeamsApi.ChannelData? channelData, CancellationToken cancellationToken)
+        ITurnContext turnContext, TeamsSchema.TeamsChannelData? channelData, CancellationToken cancellationToken)
     {
         var activity = turnContext.Activity;
         var conversationType = activity.Conversation?.ConversationType ?? string.Empty;
@@ -1850,7 +1848,7 @@ public class TeamsBotHandler : AgentApplication
         }
     }
 
-    private async Task HandleBotRemovedAsync(IActivity activity, TeamsApi.ChannelData? channelData)
+    private async Task HandleBotRemovedAsync(IActivity activity, TeamsSchema.TeamsChannelData? channelData)
     {
         var conversationType = activity.Conversation?.ConversationType ?? string.Empty;
 
@@ -1953,7 +1951,7 @@ public class TeamsBotHandler : AgentApplication
                 // Insert-only, through the writer channel events use: a row another writer just
                 // created is updated in place, keeping its names. Channel messages carry no team
                 // name, so it comes from teamlookup.
-                var channelData = activity.GetChannelData<TeamsApi.ChannelData>();
+                var channelData = activity.GetChannelData<TeamsSchema.TeamsChannelData>();
                 var (_, teamName) = await ResolveTeamAsync(channelData?.Team, needName: true);
                 await _botService.UpsertChannelReferenceAsync(
                     reference, pk, rk, teamName, channelData?.Channel?.Name);
@@ -1967,7 +1965,7 @@ public class TeamsBotHandler : AgentApplication
 
     // --- Private helpers: team GUID resolution ---
 
-    private async Task<string?> ResolveTeamGuidAsync(TeamsApi.Team? teamInfo)
+    private async Task<string?> ResolveTeamGuidAsync(TeamsSchema.Team? teamInfo)
         => (await ResolveTeamAsync(teamInfo, needName: false)).Guid;
 
     /// <summary>
@@ -1975,7 +1973,7 @@ public class TeamsBotHandler : AgentApplication
     /// display name. Values carried on the activity win; whatever is missing comes from the
     /// teamlookup row (one read, only when something is missing).
     /// </summary>
-    private async Task<(string? Guid, string? Name)> ResolveTeamAsync(TeamsApi.Team? teamInfo, bool needName)
+    private async Task<(string? Guid, string? Name)> ResolveTeamAsync(TeamsSchema.Team? teamInfo, bool needName)
     {
         // Prefer aadGroupId if present (reliable in membersAdded / bot install)
         var guid = teamInfo?.AadGroupId;
@@ -2041,7 +2039,7 @@ public class TeamsBotHandler : AgentApplication
 
     private async Task<(string? pk, string? rk, string targetType)> ExtractConversationKeysAsync(IActivity activity)
     {
-        var channelData = activity.GetChannelData<TeamsApi.ChannelData>();
+        var channelData = activity.GetChannelData<TeamsSchema.TeamsChannelData>();
         var conversationType = activity.Conversation?.ConversationType ?? string.Empty;
 
         if (conversationType == "channel" || channelData?.Team != null)
