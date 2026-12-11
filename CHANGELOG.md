@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.3.4](https://github.com/dsb-norge/teams-notifier-function-app/compare/teams-notifier-function-app-v2.3.3...teams-notifier-function-app-v2.3.4) (2026-12-11)
+
+
+### Bug Fixes
+
+* **bot:** keep JwtBearer's rejected-token exceptions out of telemetry ([5e3a7cc](https://github.com/dsb-norge/teams-notifier-function-app/commit/5e3a7cc2899a37c1c9185cef21af8868de26d1e5))
+* **bot:** log a rejected bot token once, without an exception ([fb8d1bf](https://github.com/dsb-norge/teams-notifier-function-app/commit/fb8d1bf0a2cb714d61c7ed629b8f4cef4cbc5cc7))
+* **bot:** stop returning exception messages from /api/messages ([328e67d](https://github.com/dsb-norge/teams-notifier-function-app/commit/328e67d50c4d72af6400d0575fa4535654a74136))
+
 ## [2.3.3](https://github.com/dsb-norge/teams-notifier-function-app/compare/teams-notifier-function-app-v2.3.2...teams-notifier-function-app-v2.3.3) (2026-12-11)
 
 
