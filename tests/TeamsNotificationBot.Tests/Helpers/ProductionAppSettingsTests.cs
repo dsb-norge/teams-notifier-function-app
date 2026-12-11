@@ -28,12 +28,16 @@ public class ProductionAppSettingsTests
     }
 
     [Fact]
-    public void OutboundHostValidation_IsEnabled_WithTheMicrosoftDefaults()
+    public void OutboundHostValidation_IsEnabled_ForBotFrameworkAndTeamsHostsOnly()
     {
         var section = Load().GetSection("OutboundHostValidator");
 
         Assert.True(section.GetValue<bool>("Enabled"));
-        Assert.True(section.GetValue("IncludeDefaultMicrosoftHosts", true));
+        // The SDK's defaults include attachment hosts (Blob Storage, SharePoint, Graph).
+        Assert.False(section.GetValue("IncludeDefaultMicrosoftHosts", true));
+        Assert.Equal(
+            ["botframework.com", "smba.trafficmanager.net", "teams.microsoft.com", "teams.microsoft.us"],
+            section.GetSection("Hosts").Get<string[]>());
     }
 
     [Fact]

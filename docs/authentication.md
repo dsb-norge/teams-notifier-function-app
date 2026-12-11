@@ -215,10 +215,14 @@ that was empty. So the function authenticates each request explicitly and answer
 without a valid token, and to every request if `TokenValidation` is missing or disabled.
 
 A validated token is not enough on its own: the activity names the `serviceUrl` the bot answers to,
-with the bot's own Bot Framework token. `OutboundHostValidator` in `appsettings.json` makes the
-adapter refuse an activity whose `serviceUrl` is not a Bot Framework or Teams host, or not on the
-host of the token's `serviceurl` claim, and `BotService` applies the same check before every
-proactive turn, since stored conversation references come from inbound activities.
+with the bot's own Bot Framework token. `OutboundHostValidator` in `appsettings.json`, enforced by
+`Helpers/ServiceUrlValidator.cs`, makes the adapter refuse an activity whose `serviceUrl` is not
+HTTPS on a Bot Framework or Teams host, or not on the host of the token's `serviceurl` claim, and
+`BotService` applies the same check before every proactive turn, since stored conversation
+references come from inbound activities. The host list is explicit (`IncludeDefaultMicrosoftHosts`
+is off): the SDK's defaults also allow Graph, SharePoint and Blob Storage, for attachment downloads,
+and in Microsoft.Agents 1.8 its validator does not check the scheme, so `ServiceUrlValidator`
+requires HTTPS itself.
 
 Only `https://api.botframework.com` is an accepted issuer (`TokenValidation:ValidIssuers` in
 `appsettings.json`), which is the only issuer of the Bot Connector tokens Teams sends. The sample

@@ -13,6 +13,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Moq;
 using TeamsNotificationBot.Models;
+using TeamsNotificationBot.Helpers;
 using TeamsNotificationBot.Services;
 using TeamsNotificationBot.Tests.Helpers;
 using Xunit;
@@ -62,15 +63,12 @@ public sealed class BotServiceRealAdapterTests : IAsyncLifetime
         _connections.Setup(c => c.GetDefaultConnection()).Returns(tokenProvider.Object);
         _connections.Setup(c => c.GetConnection(It.IsAny<string>())).Returns(tokenProvider.Object);
 
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["OutboundHostValidator:Enabled"] = "true" })
-            .Build();
+        var config = ProductionAppSettingsTests.Load();
 
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(config);
         services.AddLogging();
-        services.AddSingleton<IOutboundHostValidator>(new OutboundHostValidator(
-            config.GetSection("OutboundHostValidator").Get<OutboundHostValidatorOptions>()));
+        services.AddSingleton<IOutboundHostValidator>(ServiceUrlValidator.FromConfiguration(config));
         services.AddSingleton<IHttpClientFactory>(_teams);
         services.AddSingleton(_connections.Object);
         services.AddSingleton<IChannelServiceClientFactory, RestChannelServiceClientFactory>();
@@ -180,6 +178,20 @@ public sealed class BotServiceRealAdapterTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<Exception>(() => NewService().SendAsync("team-1", "channel-x", "text", "Hello"));
 
         Assert.DoesNotContain(_teams.Requests, r => r.Uri.Host == "attacker.example.com");
+    }
+
+    [Theory]
+    [InlineData("http://smba.trafficmanager.net/emea/")] // the bot's token in clear text
+    [InlineData("https://account.blob.core.windows.net/")] // a host the SDK's 1.8 defaults allow
+    [InlineData("https://tenant.sharepoint.com/")]
+    public async Task StoredReference_WithAServiceUrlThatIsNotHttpsOnTeams_IsRefused_AndNothingIsSent(string serviceUrl)
+    {
+        StoreReference("team-1", "channel-x", serviceUrl);
+        _teams.Respond(HttpStatusCode.Created, """{"id":"activity-123"}""");
+
+        await Assert.ThrowsAnyAsync<Exception>(() => NewService().SendAsync("team-1", "channel-x", "text", "Hello"));
+
+        Assert.Empty(_teams.Requests);
     }
 
     /// <summary>The network: answers queued responses in order and records each request.</summary>

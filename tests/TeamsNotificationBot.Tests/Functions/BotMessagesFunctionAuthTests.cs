@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.IdentityModel.Tokens;
 using Moq;
 using TeamsNotificationBot.Functions;
+using TeamsNotificationBot.Helpers;
 using TeamsNotificationBot.Tests.Helpers;
 using Xunit;
 
@@ -49,18 +50,14 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
 
     private async ValueTask StartAsync(bool authConfigured)
     {
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                // As in appsettings.json: the adapter checks activity service URLs against
-                // Microsoft's hosts and the token's serviceurl claim.
-                ["OutboundHostValidator:Enabled"] = "true",
-            })
-            .Build();
+        var config = ProductionAppSettingsTests.Load();
 
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(config);
         services.AddLogging();
+        // As Program.cs registers it: the adapter checks activity service URLs against the
+        // configured hosts, HTTPS only, and against the token's serviceurl claim.
+        services.AddSingleton<IOutboundHostValidator>(ServiceUrlValidator.FromConfiguration(config));
         services.AddHttpClient();
         services.AddSingleton(Mock.Of<IConnections>());
         services.AddSingleton<IChannelServiceClientFactory, RestChannelServiceClientFactory>();
@@ -196,9 +193,12 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
     public Task TokenIssuedByAnotherMicrosoftTenant_IsRejected(string issuer) =>
         AssertRejectedAsync("Bearer " + _tokens.Create(BotAppId, issuer: issuer));
 
-    [Fact]
-    public Task MalformedToken_IsRejected_NotAServerError() =>
-        AssertRejectedAsync("Bearer abc.def.ghi");
+    [Theory]
+    [InlineData("Bearer abc.def.ghi")]
+    [InlineData("Bearer not-a-jwt")]
+    [InlineData("Bearer abc.def")]
+    public Task MalformedToken_IsRejected_NotAServerError(string authorization) =>
+        AssertRejectedAsync(authorization);
 
     [Fact]
     public Task NonBearerScheme_IsRejected() =>
@@ -221,6 +221,18 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
         const string elsewhere = "https://attacker.example.com/";
         var (_, context) = await PostAsync(
             "Bearer " + _tokens.Create(BotAppId, serviceUrl: elsewhere), serviceUrl: elsewhere);
+
+        Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
+        await _agent.AssertNoTurnAsync();
+    }
+
+    [Theory]
+    [InlineData("http://smba.trafficmanager.net/emea/")] // the bot would answer with its token in clear text
+    [InlineData("https://account.blob.core.windows.net/")] // a host the SDK's 1.8 defaults allow
+    public async Task ValidToken_ForAServiceUrlThatIsNotHttpsOnTeams_DoesNotRunTheTurn(string serviceUrl)
+    {
+        var (_, context) = await PostAsync(
+            "Bearer " + _tokens.Create(BotAppId, serviceUrl: serviceUrl), serviceUrl: serviceUrl);
 
         Assert.Equal(StatusCodes.Status400BadRequest, context.Response.StatusCode);
         await _agent.AssertNoTurnAsync();
