@@ -127,7 +127,12 @@ public sealed class BotServiceRealAdapterTests : IAsyncLifetime
             $"https://smba.trafficmanager.net/emea/v3/conversations/{Uri.EscapeDataString(Channel)}/activities",
             request.Uri.GetLeftPart(UriPartial.Path), StringComparison.OrdinalIgnoreCase);
         Assert.Equal("Bearer " + Token, request.Authorization);
-        Assert.Equal("Hello", JsonDocument.Parse(request.Body).RootElement.GetProperty("text").GetString());
+        var body = JsonDocument.Parse(request.Body).RootElement;
+        Assert.Equal("Hello", body.GetProperty("text").GetString());
+        // The stored channel reference has no user, so the post names no recipient: Teams has
+        // accepted exactly this since the first release.
+        Assert.False(body.TryGetProperty("recipient", out var recipient) && recipient.ValueKind != JsonValueKind.Null,
+            $"Unexpected recipient: {recipient}");
     }
 
     [Fact]
@@ -192,6 +197,43 @@ public sealed class BotServiceRealAdapterTests : IAsyncLifetime
         await Assert.ThrowsAnyAsync<Exception>(() => NewService().SendAsync("team-1", "channel-x", "text", "Hello"));
 
         Assert.Empty(_teams.Requests);
+    }
+
+    [Fact]
+    public async Task EnumerateChannels_ListsTheTeamsChannels_AndStoresTheOnesItDidNotInstallIn()
+    {
+        const string team = "19:team@thread.tacv2";
+        const string other = "19:other@thread.tacv2";
+        _teams.Respond(HttpStatusCode.OK, $$"""
+            {"conversations":[{"id":"{{Channel}}","name":"alerts"},{"id":"{{other}}","name":"ops"}]}
+            """);
+        _tableClient
+            .Setup(t => t.GetEntityAsync<ConversationReferenceEntity>("team-guid", It.IsAny<string>(), null, default))
+            .ThrowsAsync(new RequestFailedException(404, "not found"));
+        var stored = new List<ConversationReferenceEntity>();
+        _tableClient
+            .Setup(t => t.AddEntityAsync(It.IsAny<ConversationReferenceEntity>(), default))
+            .Callback<ConversationReferenceEntity, CancellationToken>((e, _) => stored.Add(e))
+            .ReturnsAsync(Mock.Of<Response>());
+        var reference = JsonSerializer.Serialize(new ConversationReference
+        {
+            ServiceUrl = TestBotFrameworkTokens.TeamsServiceUrl,
+            ChannelId = "msteams",
+            Agent = new ChannelAccount { Id = "28:" + BotAppId },
+            Conversation = new ConversationAccount { Id = Channel, ConversationType = "channel", IsGroup = true },
+        });
+
+        await NewService().EnumerateAndStoreTeamChannelsAsync(reference, "team-guid", "Team", team);
+
+        var request = Assert.Single(_teams.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal(
+            $"https://smba.trafficmanager.net/emea/v3/teams/{Uri.EscapeDataString(team)}/conversations",
+            request.Uri.ToString(), ignoreCase: true);
+        Assert.Equal("Bearer " + Token, request.Authorization);
+        var row = Assert.Single(stored);
+        Assert.Equal(other, row.RowKey);
+        Assert.Equal("ops", row.ChannelName);
     }
 
     /// <summary>The network: answers queued responses in order and records each request.</summary>
