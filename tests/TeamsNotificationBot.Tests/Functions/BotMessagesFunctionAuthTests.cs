@@ -96,7 +96,8 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
     }
 
     private async Task<(IActionResult Result, HttpContext Context)> PostAsync(
-        string? authorization, string serviceUrl = TestBotFrameworkTokens.TeamsServiceUrl)
+        string? authorization, string serviceUrl = TestBotFrameworkTokens.TeamsServiceUrl,
+        IAgentHttpAdapter? adapter = null)
     {
         var context = new DefaultHttpContext { RequestServices = _provider.CreateScope().ServiceProvider };
         context.Response.Body = new MemoryStream();
@@ -124,7 +125,7 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
         request.ContentLength = body.Length;
 
         var function = new BotMessagesFunction(
-            _provider.GetRequiredService<IAgentHttpAdapter>(), _agent, NullLogger<BotMessagesFunction>.Instance);
+            adapter ?? _provider.GetRequiredService<IAgentHttpAdapter>(), _agent, NullLogger<BotMessagesFunction>.Instance);
         var result = await function.Run(request);
         return (result, context);
     }
@@ -150,6 +151,21 @@ public sealed class BotMessagesFunctionAuthTests : IAsyncLifetime
         Assert.Equal(BotAppId, turn.Identity.FindFirst("aud")?.Value);
         Assert.Equal(TestBotFrameworkTokens.BotFrameworkIssuer, turn.Identity.FindFirst("iss")?.Value);
         Assert.Equal("help", turn.Text);
+    }
+
+    [Fact]
+    public async Task AdapterFailure_IsLeftToTheHost_NotReturnedToTheCaller()
+    {
+        // The endpoint is anonymous: a 500 built here once carried the exception's message back to
+        // whoever called. The Functions host logs an escaped exception and answers a bare 500.
+        var adapter = new Mock<IAgentHttpAdapter>();
+        adapter.Setup(a => a.ProcessAsync(It.IsAny<HttpRequest>(), It.IsAny<HttpResponse>(), It.IsAny<IAgent>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new InvalidOperationException("internal detail"));
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => PostAsync("Bearer " + _tokens.Create(BotAppId), adapter: adapter.Object));
+
+        Assert.Equal("internal detail", ex.Message);
     }
 
     [Fact]
