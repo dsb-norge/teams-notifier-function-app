@@ -119,54 +119,22 @@ public static class AspNetExtensions
 
             options.TokenValidationParameters.EnableAadSigningKeyIssuerValidation();
 
+            // Bot Connector's signing keys only, set once. The sample this file was copied from picked
+            // the keys per request in OnMessageReceived, from the unvalidated token's issuer, by
+            // writing them into these shared options: a concurrent token from another issuer could
+            // then make a genuine Teams token be checked against the wrong keys and fail. This
+            // scheme accepts Bot Connector tokens only (TokenValidation:ValidIssuers), so a token
+            // claiming any other issuer fails on its signature as well as its issuer.
+            var botConnectorKeys = _openIdMetadataCache.GetOrAdd(validationOptions.AzureBotServiceOpenIdMetadataUrl, url =>
+                new ConfigurationManager<OpenIdConnectConfiguration>(url, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(_metadataHttpClient))
+                {
+                    AutomaticRefreshInterval = openIdMetadataRefresh
+                });
+            options.ConfigurationManager = botConnectorKeys;
+            options.TokenValidationParameters.ConfigurationManager = botConnectorKeys;
+
             options.Events = new JwtBearerEvents
             {
-                OnMessageReceived = async context =>
-                {
-                    string authorizationHeader = context.Request.Headers.Authorization.ToString();
-
-                    if (string.IsNullOrEmpty(authorizationHeader))
-                    {
-                        context.Options.TokenValidationParameters.ConfigurationManager ??= options.ConfigurationManager as BaseConfigurationManager;
-                        await Task.CompletedTask.ConfigureAwait(false);
-                        return;
-                    }
-
-                    string[] parts = authorizationHeader?.Split(' ')!;
-                    if (parts.Length != 2 || parts[0] != "Bearer")
-                    {
-                        context.Options.TokenValidationParameters.ConfigurationManager ??= options.ConfigurationManager as BaseConfigurationManager;
-                        await Task.CompletedTask.ConfigureAwait(false);
-                        return;
-                    }
-
-                    JwtSecurityToken token = new(parts[1]);
-                    string issuer = token.Claims.FirstOrDefault(claim => claim.Type == AuthenticationConstants.IssuerClaim)?.Value!;
-
-                    if (validationOptions.AzureBotServiceTokenHandling && AuthenticationConstants.BotFrameworkTokenIssuer.Equals(issuer))
-                    {
-                        context.Options.TokenValidationParameters.ConfigurationManager = _openIdMetadataCache.GetOrAdd(validationOptions.AzureBotServiceOpenIdMetadataUrl, key =>
-                        {
-                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.AzureBotServiceOpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(_metadataHttpClient))
-                            {
-                                AutomaticRefreshInterval = openIdMetadataRefresh
-                            };
-                        });
-                    }
-                    else
-                    {
-                        context.Options.TokenValidationParameters.ConfigurationManager = _openIdMetadataCache.GetOrAdd(validationOptions.OpenIdMetadataUrl, key =>
-                        {
-                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.OpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(_metadataHttpClient))
-                            {
-                                AutomaticRefreshInterval = openIdMetadataRefresh
-                            };
-                        });
-                    }
-
-                    await Task.CompletedTask.ConfigureAwait(false);
-                },
-
                 OnTokenValidated = context =>
                 {
                     var logger = context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("AspNetExtensions.JwtBearer");
