@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.3.3](https://github.com/dsb-norge/teams-notifier-function-app/compare/teams-notifier-function-app-v2.3.2...teams-notifier-function-app-v2.3.3) (2026-12-11)
+
+
+### Bug Fixes
+
+* **bot:** accept inbound bot tokens from Bot Connector only ([9b114b1](https://github.com/dsb-norge/teams-notifier-function-app/commit/9b114b1473eb8e9873a17e9060805930489ba80b))
+* **bot:** require HTTPS on Bot Framework and Teams hosts for service URLs ([ba46065](https://github.com/dsb-norge/teams-notifier-function-app/commit/ba460659d4784ed0d0e38568105c322a90e04523))
+* **bot:** set the Bot Connector signing keys once, not per request ([de2a92f](https://github.com/dsb-norge/teams-notifier-function-app/commit/de2a92fcd05b4ecf4b04baf716c665a8b4780e0f))
+* **bot:** talk only to Bot Framework and Teams service URLs ([48c7507](https://github.com/dsb-norge/teams-notifier-function-app/commit/48c750703733c4e45c46e73a0aa500b29a0450e2))
+* **bot:** validate the Bot Framework token before the adapter runs a turn ([dc8038a](https://github.com/dsb-norge/teams-notifier-function-app/commit/dc8038a5c93ea4145dfb4842fce04975b45365c6))
+* **deps:** pin Microsoft.Bcl.Cryptography to 10.0.16 ([6292f18](https://github.com/dsb-norge/teams-notifier-function-app/commit/6292f18aa2829a530481326890a44eb34f8169fb))
+
 ## [2.3.2](https://github.com/dsb-norge/teams-notifier-function-app/compare/teams-notifier-function-app-v2.3.1...teams-notifier-function-app-v2.3.2) (2026-12-09)
 
 
