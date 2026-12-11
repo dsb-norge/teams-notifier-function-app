@@ -44,18 +44,10 @@ public class BotMessagesFunction
             return new UnauthorizedResult();
         }
 
-        try
-        {
-            await _adapter.ProcessAsync(req, req.HttpContext.Response, _agent);
-            return new EmptyResult();
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "BotMessages processing failed: {Error}", ex.Message);
-            return new ObjectResult(new { error = ex.GetType().Name, message = ex.Message })
-            {
-                StatusCode = 500
-            };
-        }
+        // No catch: the adapter handles a turn's errors itself, and whatever still escapes is logged
+        // by the Functions host as a failed invocation and answered with a bare 500. Catching it here
+        // returned the exception's message to whoever called, and this route is anonymous.
+        await _adapter.ProcessAsync(req, req.HttpContext.Response, _agent);
+        return new EmptyResult();
     }
 }
