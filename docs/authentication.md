@@ -207,7 +207,7 @@ exclusion is configured in Terraform via `excludedPaths` on the auth settings re
 
 The app does, in `BotMessagesFunction`, before the adapter sees the request
 (`Helpers/BotRequestAuthentication.cs`). `AddAgentAspNetAuthentication()` registers a JwtBearer
-scheme with the Bot Framework and Entra ID signing keys, issuers and the bot's app ID as audience,
+scheme with the Bot Framework signing keys and issuer and the bot's app ID as audience,
 but the isolated worker runs no ASP.NET Core authentication middleware, so nothing invokes that
 scheme on its own. The M365 Agents SDK does not validate the token either: `CloudAdapter` takes
 the caller's identity from `HttpContext.User`, and 1.8 decoded an unvalidated bearer token when
@@ -220,9 +220,17 @@ adapter refuse an activity whose `serviceUrl` is not a Bot Framework or Teams ho
 host of the token's `serviceurl` claim, and `BotService` applies the same check before every
 proactive turn, since stored conversation references come from inbound activities.
 
-The signing keys are fetched at runtime from `login.botframework.com` (Bot Framework tokens) and
-`login.microsoftonline.com` (Entra ID tokens), so the function's egress must allow both. A blocked
-fetch shows as `BotMessages: rejected unauthenticated request` warnings for every Teams message.
+Only `https://api.botframework.com` is an accepted issuer (`TokenValidation:ValidIssuers` in
+`appsettings.json`), which is the only issuer of the Bot Connector tokens Teams sends. The sample
+`AspNetExtensions.cs` was copied from also accepts Microsoft's Bot Service tenants and, from
+`TenantId`, this tenant's Entra ID issuers when the list is empty. Entra issues an app-only token
+for the bot's app ID to any app registration or managed identity in the tenant, so with those
+issuers any workload in the tenant could post activities as any user. Don't empty the list or add
+issuers to it without a caller that needs them.
+
+The signing keys are fetched at runtime from `login.botframework.com`, so the function's egress must
+allow it. A blocked fetch shows as `BotMessages: rejected unauthenticated request` warnings for
+every Teams message.
 
 **Why `signInAudience` must be `AzureADMultipleOrgs`:**
 
@@ -317,7 +325,7 @@ Auth-related environment variables on the Function App, set by Terraform at depl
 | Variable | Purpose |
 |----------|---------|
 | `BotAppId` | Bot app registration client ID. Used for proactive messaging (`ContinueConversationAsync`) and displayed in diagnostic output. |
-| `TenantId` | Entra ID tenant ID. Used for MSAL authority endpoint and token validation. |
+| `TenantId` | Entra ID tenant ID. Used for the MSAL authority endpoint. Inbound bot tokens are not accepted from the tenant's issuers (see section 4). |
 | `ApiAppId` | API app registration client ID. Displayed in the `setup-guide` bot command to help callers configure their token requests. |
 | `AzureWebJobsStorage__credential` | Set to `managedidentity`. Tells the Functions host to use managed identity instead of connection strings for storage access. |
 | `AzureWebJobsStorage__clientId` | Bot UAMI client ID. Identifies which managed identity to use when multiple are assigned to the Function App. |

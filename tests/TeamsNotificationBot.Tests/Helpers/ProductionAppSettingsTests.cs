@@ -9,7 +9,7 @@ namespace TeamsNotificationBot.Tests.Helpers;
 /// </summary>
 public class ProductionAppSettingsTests
 {
-    private static IConfiguration Load() =>
+    internal static IConfiguration Load() =>
         new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("appsettings.json", optional: false)
@@ -34,5 +34,15 @@ public class ProductionAppSettingsTests
 
         Assert.True(section.GetValue<bool>("Enabled"));
         Assert.True(section.GetValue("IncludeDefaultMicrosoftHosts", true));
+    }
+
+    [Fact]
+    public void InboundTokens_AreAcceptedFromBotConnectorOnly()
+    {
+        // An empty list makes AspNetExtensions fall back to its defaults, which include this
+        // tenant's Entra issuers.
+        var issuers = Load().GetSection("TokenValidation:ValidIssuers").Get<string[]>();
+
+        Assert.Equal(["https://api.botframework.com"], issuers);
     }
 }

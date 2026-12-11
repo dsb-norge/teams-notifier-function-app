@@ -43,8 +43,9 @@ Agents SDK packages, `BotService`'s proactive paths, or authentication — and a
 ### 0. Bot endpoint authentication
 
 - [ ] **Teams traffic is accepted**: any message to the bot gets its normal answer, and App Insights
-  shows `JWT validated` (no `BotMessages: rejected` warnings). This is the only proof that the
-  function can fetch the Bot Framework signing keys through the egress firewall.
+  shows `JWT validated: issuer=https://api.botframework.com` (no `BotMessages: rejected`
+  warnings). This is the only proof that the function can fetch the Bot Framework signing keys
+  through the egress firewall, and that Teams tokens come from the one issuer the app accepts.
 - [ ] **Unsigned traffic is refused**: `curl -i -X POST https://<function-app>/api/messages -H
   'Content-Type: application/json' -d '{}'` answers **401**, and the log says
   `BotMessages: rejected unauthenticated request: No Authorization header.`
