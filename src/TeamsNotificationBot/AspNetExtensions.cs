@@ -31,6 +31,10 @@ public static class AspNetExtensions
 {
     private static readonly ConcurrentDictionary<string, ConfigurationManager<OpenIdConnectConfiguration>> _openIdMetadataCache = new();
 
+    // One client for every signing-key fetch, for the life of the process, as the cached
+    // configuration managers that use it are.
+    private static readonly HttpClient _metadataHttpClient = new();
+
     public static void AddAgentAspNetAuthentication(this IServiceCollection services, IConfiguration configuration, string tokenValidationSectionName = "TokenValidation")
     {
         IConfigurationSection tokenValidationSection = configuration.GetSection(tokenValidationSectionName);
@@ -143,7 +147,7 @@ public static class AspNetExtensions
                     {
                         context.Options.TokenValidationParameters.ConfigurationManager = _openIdMetadataCache.GetOrAdd(validationOptions.AzureBotServiceOpenIdMetadataUrl, key =>
                         {
-                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.AzureBotServiceOpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(new HttpClient()))
+                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.AzureBotServiceOpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(_metadataHttpClient))
                             {
                                 AutomaticRefreshInterval = openIdMetadataRefresh
                             };
@@ -153,7 +157,7 @@ public static class AspNetExtensions
                     {
                         context.Options.TokenValidationParameters.ConfigurationManager = _openIdMetadataCache.GetOrAdd(validationOptions.OpenIdMetadataUrl, key =>
                         {
-                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.OpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(new HttpClient()))
+                            return new ConfigurationManager<OpenIdConnectConfiguration>(validationOptions.OpenIdMetadataUrl, new OpenIdConnectConfigurationRetriever(), validationOptions.DocumentRetriever ?? new HttpDocumentRetriever(_metadataHttpClient))
                             {
                                 AutomaticRefreshInterval = openIdMetadataRefresh
                             };
