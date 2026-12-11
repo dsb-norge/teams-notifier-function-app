@@ -10,7 +10,6 @@ using Microsoft.Agents.Hosting.AspNetCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using TeamsNotificationBot.Models;
-using TeamsApi = Microsoft.Teams.Api;
 
 namespace TeamsNotificationBot.Services;
 
@@ -164,12 +163,16 @@ public class BotService : IBotService
     private async Task ContinueAsync(ConversationReference reference, AgentCallbackHandler callback)
     {
         EnsureAllowedServiceUrl(reference.ServiceUrl);
+        var standIn = EnsureReferenceUser(reference);
         Task? turn = null;
         await _adapter.ContinueConversationAsync(
             AgentClaims.CreateIdentity(_botAppId),
             reference,
             async (turnContext, ct) =>
             {
+                if (standIn != null)
+                    RemoveStandInRecipient(turnContext, standIn);
+
                 // Wait for it inside the turn, which ends when this returns, without letting a
                 // failure out to the turn-error handler.
                 turn = callback(turnContext, ct);
@@ -179,6 +182,50 @@ public class BotService : IBotService
 
         if (turn != null)
             await turn;
+    }
+
+    /// <summary>
+    /// Gives a stored reference without a user one, and returns the stand-in ID it used (null when
+    /// the reference had a user). Microsoft.Agents 1.10 refuses a proactive turn whose reference has
+    /// no <c>User.Id</c>; channel references stored by channel enumeration have none (until
+    /// 2026-12 none was written), and Teams needs none to post in a channel. The bot's own ID
+    /// stands in, and <see cref="RemoveStandInRecipient"/> keeps it out of what is sent.
+    /// </summary>
+    private static string? EnsureReferenceUser(ConversationReference reference)
+    {
+        if (!string.IsNullOrWhiteSpace(reference.User?.Id))
+            return null;
+
+        var standIn = reference.Agent?.Id;
+        if (string.IsNullOrWhiteSpace(standIn))
+            return null; // The SDK reports the missing agent itself.
+
+        reference.User = new ChannelAccount { Id = standIn };
+        return standIn;
+    }
+
+    /// <summary>
+    /// The adapter addresses a proactive turn's sends and updates to the reference's user. For a
+    /// stand-in user that would name the bot as the recipient of its own post; clear it, so Teams
+    /// gets what it got before 1.10 (no recipient).
+    /// </summary>
+    private static void RemoveStandInRecipient(ITurnContext turnContext, string standIn)
+    {
+        turnContext.OnSendActivities((_, activities, next) =>
+        {
+            foreach (var activity in activities)
+            {
+                if (activity.Recipient?.Id == standIn)
+                    activity.Recipient = null;
+            }
+            return next();
+        });
+        turnContext.OnUpdateActivity((_, activity, next) =>
+        {
+            if (activity.Recipient?.Id == standIn)
+                activity.Recipient = null;
+            return next();
+        });
     }
 
     /// <summary>
@@ -741,6 +788,9 @@ public class BotService : IBotService
                             ServiceUrl = reference.ServiceUrl,
                             ChannelId = reference.ChannelId,
                             Agent = reference.Agent,
+                            // The install's user, as an inbound channel event would store: 1.10
+                            // refuses a proactive reference without one.
+                            User = reference.User,
                             Conversation = new ConversationAccount
                             {
                                 Id = channel.Id,
@@ -763,14 +813,11 @@ public class BotService : IBotService
     }
 
     /// <summary>
-    /// Builds an authenticated Teams ApiClient for a proactive turn and lists the team's
-    /// channels. Proactive callbacks from ContinueConversationAsync bypass the AgentApplication
-    /// turn pipeline, so the client the TeamsAgentExtension normally stashes in
-    /// turnContext.Services is absent — this replicates the SDK's own construction (token from
-    /// IConnections against the turn's ServiceUrl), but acquires the token asynchronously up
-    /// front instead of sync-over-async per request, and disposes the HTTP wrapper when done.
+    /// Lists the team's channels in a proactive turn, with the bot's token for the turn's service
+    /// URL from IConnections (see <see cref="Helpers.TeamsChannelList"/> for why not the SDK's
+    /// Teams client). The token is acquired asynchronously up front.
     /// </summary>
-    private async Task<IReadOnlyList<TeamsApi.Channel>> GetTeamChannelsProactiveAsync(
+    private async Task<IReadOnlyList<Helpers.TeamChannel>> GetTeamChannelsProactiveAsync(
         ITurnContext turnContext, string teamThreadId, CancellationToken cancellationToken)
     {
         string? token = null;
@@ -783,15 +830,9 @@ public class BotService : IBotService
                 [AuthenticationConstants.BotFrameworkDefaultScope]);
         }
 
-        using var teamsHttpClient = new Microsoft.Teams.Common.Http.HttpClient(
-            _httpClientFactory.CreateClient(nameof(BotService)));
-        if (token != null)
-            teamsHttpClient.Options.TokenFactory = () => token;
-
-        var apiClient = new TeamsApi.Clients.ApiClient(
-            turnContext.Activity.ServiceUrl, teamsHttpClient);
         return await Helpers.TeamsChannelList.GetTeamChannelsAsync(
-            apiClient, teamThreadId, cancellationToken);
+            _httpClientFactory.CreateClient(nameof(BotService)), turnContext.Activity.ServiceUrl, token,
+            teamThreadId, cancellationToken);
     }
 
     public async Task BatchRemoveTeamReferencesAsync(string teamId)

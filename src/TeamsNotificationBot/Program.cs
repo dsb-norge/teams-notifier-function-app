@@ -191,10 +191,11 @@ var host = new HostBuilder()
 
         // M365 Agents SDK: AgentApplication turn options for the route-based TeamsBotHandler.
         // The DI ctor defaults TurnStateFactory to MemoryStorage — this bot keeps no turn state.
-        // Connections + HttpClientFactory are re-assigned with GetRequiredService on purpose:
-        // TeamsAgentExtension's before-turn hook ThrowIfNulls on BOTH for every inbound Teams
-        // turn, so a missing AddHttpClient()/IConnections registration must fail at startup,
-        // not as a total bot outage at turn time. Behavior flags (mention handling, typing
+        // Connections + HttpClientFactory are resolved with GetRequiredService so a missing
+        // AddHttpClient()/IConnections registration fails at startup, not at turn time. (Up to
+        // Microsoft.Agents 1.8 the TeamsAgentExtension before-turn hook needed both on every
+        // Teams turn; from 1.10 it builds its Teams client on the turn's connector transport, and
+        // needs the logger factory below.) Behavior flags (mention handling, typing
         // timer) come from TeamsBotHandler.ApplyHandlerOptionInvariants — shared with the test
         // helper so test and production configuration cannot drift.
         // Do NOT pass loggerFactory: null — the SDK would substitute an isolated warning-only

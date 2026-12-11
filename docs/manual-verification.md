@@ -105,6 +105,10 @@ without a bearer token.
   (verifies the `;messageid=` strip survives end-to-end).
 - [ ] `POST /api/v1/alert/{alias}` → adaptive card renders.
 - [ ] Notify a personal-chat alias and a group-chat alias.
+- [ ] **Notify an alias on a channel the bot learned by enumeration** (a channel other than the
+  one chosen at install, with a row stored before this release if there is one): the message
+  lands. Microsoft.Agents 1.10 refuses a reference without a user, and enumerated rows have none;
+  `BotService` stands one in (`docs/contributing.md` §9).
 - [ ] Webhook smoke: `create-webhook`, POST a sample updown payload to the ingest URL, card lands.
 - [ ] (Optional) Force a poison message → poison alert card arrives at the `PoisonAlertAlias`,
   and `GET /api/v1/messages/{messageId}` for it says `failed`.
