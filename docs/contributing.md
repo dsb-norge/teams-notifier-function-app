@@ -453,6 +453,14 @@ Version 3.0 removed `ITelemetryInitializer` from the public API, which breaks `M
 
 **Last checked (2026-12-09)**: still blocking. `Microsoft.Azure.Functions.Worker.ApplicationInsights` 2.51.0 is still the latest release, prereleases included (`Microsoft.ApplicationInsights.WorkerService` itself is at 3.2.0), and still depends on `Microsoft.ApplicationInsights.PerfCounterCollector >= 2.23.0`, so the condition is unmet. On 2026-08-14, building against `Microsoft.ApplicationInsights.WorkerService` 3.1.2 (still the latest 3.x) failed with `CS0246: ITelemetryInitializer could not be found` in `Helpers/TokenRedactingTelemetryInitializer.cs`. Keep the ignore.
 
+#### `Microsoft.Bcl.Cryptography` (pinned to 10.0.16, a transitive dependency)
+
+`Microsoft.IdentityModel.Tokens` (through `System.IdentityModel.Tokens.Jwt` and the Agents authentication packages) depends on `Microsoft.Bcl.Cryptography` 10.0.2, which is vulnerable to CVE-2026-128145 (GHSA-jhxf-6qff-p2jg, fixed in 10.0.16, part of the .NET 10.0.16 security release). A direct `PackageReference` in the app's `.csproj` lifts it for the app and the tests. Dependabot bumps the pin like any direct reference.
+
+**To revisit**: drop the direct reference once the IdentityModel version the build resolves depends on a fixed `Microsoft.Bcl.Cryptography` (`dotnet nuget why src/TeamsNotificationBot Microsoft.Bcl.Cryptography` shows the chain).
+
+**Last checked (2026-12-11)**: `Microsoft.IdentityModel.Tokens` 8.25.0 (the latest) still depends on 10.0.2. Keep the pin.
+
 ### Deferred migrations
 
 #### `TeamsActivityHandler` → `Microsoft.Agents.Extensions.MSTeams` (completed 2026-08-24)
